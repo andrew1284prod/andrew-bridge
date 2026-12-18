@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -47,7 +53,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -172,6 +180,7 @@ internal fun SectionIcon(section: BridgeScreen, modifier: Modifier = Modifier, t
         BridgeScreen.TERMINAL -> Icon(painterResource(R.drawable.ic_terminal), contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.MONITOR -> Icon(painterResource(R.drawable.ic_monitor), contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.SETTINGS -> Icon(Icons.Filled.Settings, contentDescription = null, modifier = modifier, tint = tint)
+        BridgeScreen.UPDATES -> Icon(Icons.Filled.Refresh, contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.CREDITS -> Icon(Icons.Filled.Info, contentDescription = null, modifier = modifier, tint = tint)
     }
 }
@@ -185,6 +194,7 @@ internal fun sectionLabel(section: BridgeScreen, appLang: AppLang): String = whe
     BridgeScreen.TERMINAL -> tr(appLang, "Терминал", "Terminal")
     BridgeScreen.MONITOR -> tr(appLang, "Мониторинг", "Monitoring")
     BridgeScreen.SETTINGS -> tr(appLang, "Настройки", "Settings")
+    BridgeScreen.UPDATES -> tr(appLang, "Обновления приложения", "App updates")
     BridgeScreen.CREDITS -> "Credits"
 }
 
@@ -203,6 +213,86 @@ internal fun CreditRow(role: String, name: String) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(role, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+// Red "!" badge marking the Updates section when a newer build exists.
+@Composable
+internal fun UpdateBadge() {
+    Box(
+        modifier = Modifier.size(22.dp).background(Color(0xFFE5484D), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("!", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+    }
+}
+
+// Mini language switch for the top bar (next to the theme button). The label
+// flips letter by letter: each letter fades/slides in with a small stagger.
+@Composable
+internal fun LanguageMiniButton(lang: AppLang, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color.White.copy(alpha = 0.18f),
+        modifier = Modifier.padding(end = 4.dp)
+    ) {
+        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+            lang.name.forEachIndexed { index, ch ->
+                var shown by remember(lang) { mutableStateOf(false) }
+                LaunchedEffect(lang) {
+                    delay(index * 70L)
+                    shown = true
+                }
+                val alpha by animateFloatAsState(if (shown) 1f else 0f, animationSpec = tween(220), label = "langLetter")
+                Text(
+                    ch.toString(),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.graphicsLayer {
+                        this.alpha = alpha
+                        translationY = (1f - alpha) * 10f
+                    }
+                )
+            }
+        }
+    }
+}
+
+// Big tappable row used by the pre-connection start menu.
+@Composable
+internal fun StartMenuCard(
+    title: String,
+    subtitle: String,
+    badge: Boolean = false,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+    ) {
+        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                icon()
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (badge) {
+                UpdateBadge()
+                Spacer(Modifier.width(8.dp))
+            }
+            Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

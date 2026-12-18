@@ -58,33 +58,74 @@ internal fun SettingsSection(
     autoconnectEnabled: Boolean = true,
     onAutoconnect: (Boolean) -> Unit = {},
     appLang: AppLang = AppLang.RU,
-    langPref: String = "auto",
-    onLangPref: (String) -> Unit = {}
+    interactionPreset: InteractionPreset = InteractionPreset.DEFAULT,
+    onPreset: (InteractionPreset) -> Unit = {},
+    updateCheckEnabled: Boolean = true,
+    onUpdateCheckEnabled: (Boolean) -> Unit = {},
+    updateWifiOnly: Boolean = false,
+    onUpdateWifiOnly: (Boolean) -> Unit = {},
+    startMenuEnabled: Boolean = true,
+    onStartMenuEnabled: (Boolean) -> Unit = {},
+    showUpdateBadge: Boolean = true,
+    onShowUpdateBadge: (Boolean) -> Unit = {},
+    onOpenUpdates: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(tr(appLang, "Настройки", "Settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(tr(appLang, "Язык интерфейса", "Interface language"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tr(appLang, "Пресеты взаимодействия с ПК", "PC interaction presets"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                tr(appLang, "Наборы тумблеров ниже применяются сразу и сохраняются.", "Bundles of the toggles below — applied and saved right away."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(selected = langPref == "auto", onClick = { onLangPref("auto") }, label = { Text("Авто") })
-                FilterChip(selected = langPref == "en", onClick = { onLangPref("en") }, label = { Text("English") })
-                FilterChip(selected = langPref == "ru", onClick = { onLangPref("ru") }, label = { Text("Русский") })
-            }
-            if (langPref == "auto") {
-                Text(
-                    tr(appLang, "Сейчас: по языку телефона", "Currently: phone's own language"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                FilterChip(selected = interactionPreset == InteractionPreset.DEFAULT, onClick = { onPreset(InteractionPreset.DEFAULT) }, label = { Text(tr(appLang, "По умолчанию", "Default")) })
+                FilterChip(selected = interactionPreset == InteractionPreset.BATTERY, onClick = { onPreset(InteractionPreset.BATTERY) }, label = { Text(tr(appLang, "Берегу батарею", "Battery saver")) })
+                FilterChip(selected = interactionPreset == InteractionPreset.FULL, onClick = { onPreset(InteractionPreset.FULL) }, label = { Text(tr(appLang, "Всё включено", "Everything on")) })
+                FilterChip(selected = interactionPreset == InteractionPreset.QUIET, onClick = { onPreset(InteractionPreset.QUIET) }, label = { Text(tr(appLang, "Тихий режим", "Quiet")) })
             }
         }
 
         ThemePicker(themeMode = themeMode, onSelect = onTheme, lang = appLang)
         BackgroundSettings(hasBackground = hasBackground, onPick = onPickBackground, onClear = onClearBackground, lang = appLang)
+
+        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(tr(appLang, "Обновления приложения", "App updates"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                SwitchRow(
+                    title = tr(appLang, "Проверять обновления при запуске", "Check for updates on launch"),
+                    subtitle = tr(appLang, "Сверяется с последним релизом на GitHub (andrew1284prod/andrew-bridge). Без этого приложение никуда не ходит.", "Compares against the latest GitHub release (andrew1284prod/andrew-bridge). With this off the app contacts nothing."),
+                    checked = updateCheckEnabled,
+                    onCheckedChange = onUpdateCheckEnabled
+                )
+                SwitchRow(
+                    title = tr(appLang, "Автопроверка только по Wi-Fi", "Auto-check only on Wi-Fi"),
+                    subtitle = tr(appLang, "Ручная проверка из раздела «Обновления» работает в любой сети.", "Manual checks from the Updates section work on any network."),
+                    checked = updateWifiOnly,
+                    onCheckedChange = onUpdateWifiOnly
+                )
+                SwitchRow(
+                    title = tr(appLang, "Значок «!» у раздела обновлений", "Badge on the Updates section"),
+                    subtitle = tr(appLang, "Показывать восклицательный знак, когда доступен новый билд.", "Show the exclamation badge when a newer build is available."),
+                    checked = showUpdateBadge,
+                    onCheckedChange = onShowUpdateBadge
+                )
+                SwitchRow(
+                    title = tr(appLang, "Стартовое меню без подключения", "Start menu before connecting"),
+                    subtitle = tr(appLang, "Когда телефон ещё не зашёл на ПК: карточки «Подключение», «Настройки», «Обновления», «Credits», «Выход» вместо сразу открытого списка поиска ПК.", "While not connected yet: Connect / Settings / Updates / Credits / Exit cards instead of the bare PC search list."),
+                    checked = startMenuEnabled,
+                    onCheckedChange = onStartMenuEnabled
+                )
+                OutlinedButton(onClick = onOpenUpdates, shape = RoundedCornerShape(14.dp)) {
+                    Text(tr(appLang, "Открыть раздел обновлений", "Open the Updates section"))
+                }
+            }
+        }
 
         Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

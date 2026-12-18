@@ -81,6 +81,8 @@ class PcClient(val baseUrl: String, private val authHash: String = "") {
             clipboardTool = obj.optString("clipboardTool", ""),
             notifyTool = obj.optString("notifyTool", ""),
             nick = obj.optString("nick", ""),
+            build = obj.optInt("build", 0),
+            buildName = obj.optString("buildName", ""),
             platform = obj.optString("platform", obj.optString("os", "")),
             authRequired = obj.optBoolean("authRequired", false)
         )

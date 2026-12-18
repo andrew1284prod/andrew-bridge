@@ -35,6 +35,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 VERSION = 2
+APP_BUILD = 44
+APP_BUILD_NAME = "44-NSIG"
 BEACON_PORT = 47474
 _BG_THREADS_STARTED = False
 
@@ -2106,6 +2108,8 @@ class Handler(BaseHTTPRequestHandler):
                         "user": os.environ.get("USER", "") or os.environ.get("USERNAME", ""),
                         "port": self.server.server_port,
                         "version": VERSION,
+                        "build": APP_BUILD,
+                        "buildName": APP_BUILD_NAME,
                         "apkDir": str(APK_DIR),
                         "shareDir": str(SHARE_DIR),
                         "inboxDir": str(INBOX_DIR),

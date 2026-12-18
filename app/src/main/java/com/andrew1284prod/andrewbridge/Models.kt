@@ -19,11 +19,22 @@ enum class BridgeScreen {
     TERMINAL,
     MONITOR,
     SETTINGS,
+    UPDATES,
     CREDITS
 }
 
+// One-tap bundles of interaction toggles (see applyPreset in AndrewBridgeApp).
+enum class InteractionPreset {
+    DEFAULT,
+    BATTERY,
+    FULL,
+    QUIET
+}
+
 // Drawer sections the user can reorder/hide in Settings. Credits is NOT in
-// this list: it is pinned last in the drawer and cannot be hidden.
+// this list: it is pinned last in the drawer and cannot be hidden. Updates
+// is also NOT here: it is pinned second-to-last and cannot be moved, but
+// unlike Credits it can be hidden (see readMenuHidden below).
 val MENU_SECTIONS: List<BridgeScreen> = listOf(
     BridgeScreen.HOME,
     BridgeScreen.FILES,
@@ -55,7 +66,7 @@ fun readMenuHidden(prefs: SharedPreferences): Set<BridgeScreen> {
     if (!prefs.contains("menu_hidden")) return DEV_MENU_SECTIONS
     val saved = prefs.getStringSet("menu_hidden", null) ?: return DEV_MENU_SECTIONS
     return saved.mapNotNull { runCatching { BridgeScreen.valueOf(it) }.getOrNull() }
-        .filter { it in MENU_SECTIONS }
+        .filter { it in MENU_SECTIONS || it == BridgeScreen.UPDATES }
         .toSet()
 }
 
@@ -101,6 +112,8 @@ data class PcInfo(
     val clipboardTool: String = "",
     val notifyTool: String = "",
     val nick: String = "",
+    val build: Int = 0,
+    val buildName: String = "",
     val platform: String = "",
     val authRequired: Boolean = false
 ) {

@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -237,6 +238,28 @@ internal fun AndrewBridgeApp() {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var menuOrder by remember { mutableStateOf(readMenuOrder(prefs)) }
     var menuHidden by remember { mutableStateOf(readMenuHidden(prefs)) }
+
+    // --- App updates (GitHub releases) and pre-connection start menu ---
+    var updateCheckEnabled by remember { mutableStateOf(prefs.getBoolean("update_check_enabled", true)) }
+    var updateWifiOnly by remember { mutableStateOf(prefs.getBoolean("update_wifi_only", false)) }
+    var showUpdateBadge by remember { mutableStateOf(prefs.getBoolean("update_badge", true)) }
+    var startMenuEnabled by remember { mutableStateOf(prefs.getBoolean("start_menu_enabled", true)) }
+    var interactionPreset by remember {
+        mutableStateOf(
+            runCatching { InteractionPreset.valueOf(prefs.getString("interaction_preset", "DEFAULT") ?: "DEFAULT") }
+                .getOrDefault(InteractionPreset.DEFAULT)
+        )
+    }
+    var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var updateState by remember { mutableStateOf(UpdateUiState(UpdateKind.IDLE)) }
+    var updatesServerInfo by remember { mutableStateOf<PcInfo?>(null) }
+    val currentVersionName = remember { currentAppVersionName(context) }
+    val currentBuild = remember(currentVersionName) { buildNumberOf(currentVersionName) }
+    val updateAvailable = latestRelease?.let { buildNumberOf(it.tagName) > currentBuild } == true
+    var showConnectPanel by rememberSaveable { mutableStateOf(false) }
+    var showSettingsPanel by rememberSaveable { mutableStateOf(false) }
+    var showUpdatesPanel by rememberSaveable { mutableStateOf(false) }
+    var showCreditsPanel by rememberSaveable { mutableStateOf(false) }
     fun persistMenuPrefs() {
         prefs.edit()
             .putString("menu_order", menuOrder.joinToString(",") { it.name })
@@ -478,6 +501,121 @@ internal fun AndrewBridgeApp() {
     fun setLangPref(value: String) {
         langPref = value
         prefs.edit().putString("app_lang", value).apply()
+    }
+
+    fun setUpdateWifiOnly(value: Boolean) {
+        updateWifiOnly = value
+        prefs.edit().putBoolean("update_wifi_only", value).apply()
+    }
+
+    fun setShowUpdateBadge(value: Boolean) {
+        showUpdateBadge = value
+        prefs.edit().putBoolean("update_badge", value).apply()
+    }
+
+    fun setStartMenuEnabled(value: Boolean) {
+        startMenuEnabled = value
+        prefs.edit().putBoolean("start_menu_enabled", value).apply()
+    }
+
+    fun applyPreset(preset: InteractionPreset) {
+        interactionPreset = preset
+        prefs.edit().putString("interaction_preset", preset.name).apply()
+        when (preset) {
+            InteractionPreset.DEFAULT -> {
+                setNotifToPc(true); setNotifFromPc(true); setClipboardEnabled(false)
+                setBackgroundEnabled(false); setAutoconnectEnabled(true); setUpdateWifiOnly(false)
+            }
+            InteractionPreset.BATTERY -> {
+                setNotifToPc(false); setNotifFromPc(true); setClipboardEnabled(false)
+                setBackgroundEnabled(false); setAutoconnectEnabled(true); setUpdateWifiOnly(true)
+            }
+            InteractionPreset.FULL -> {
+                setNotifToPc(true); setNotifFromPc(true); setClipboardEnabled(true)
+                setBackgroundEnabled(true); setAutoconnectEnabled(true); setUpdateWifiOnly(false)
+            }
+            InteractionPreset.QUIET -> {
+                setNotifToPc(false); setNotifFromPc(false); setClipboardEnabled(false)
+                setBackgroundEnabled(false); setAutoconnectEnabled(false); setUpdateWifiOnly(false)
+            }
+        }
+    }
+
+    fun checkForUpdates(force: Boolean) {
+        if (!updateCheckEnabled && !force) {
+            updateState = UpdateUiState(UpdateKind.IDLE, release = latestRelease)
+            return
+        }
+        if (!force && updateWifiOnly && isOnMeteredNetwork(context)) {
+            updateState = UpdateUiState(UpdateKind.SKIPPED_WIFI, release = latestRelease)
+            return
+        }
+        updateState = UpdateUiState(UpdateKind.CHECKING, release = latestRelease)
+        scope.launch(Dispatchers.IO) {
+            try {
+                val info = fetchLatestRelease()
+                latestRelease = info
+                prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply()
+                updateState = UpdateUiState(
+                    if (buildNumberOf(info.tagName) > currentBuild) UpdateKind.AVAILABLE else UpdateKind.UP_TO_DATE,
+                    release = info
+                )
+            } catch (e: Exception) {
+                updateState = UpdateUiState(UpdateKind.ERROR, release = latestRelease, error = e.message ?: e.toString())
+            }
+        }
+    }
+
+    fun setUpdateCheckEnabled(value: Boolean) {
+        updateCheckEnabled = value
+        prefs.edit().putBoolean("update_check_enabled", value).apply()
+        if (value) {
+            checkForUpdates(false)
+        } else {
+            updateState = UpdateUiState(UpdateKind.IDLE, release = latestRelease)
+        }
+    }
+
+    fun downloadUpdate() {
+        val info = latestRelease ?: return
+        updateState = UpdateUiState(UpdateKind.DOWNLOADING, release = info)
+        scope.launch(Dispatchers.IO) {
+            try {
+                val file = downloadReleaseApk(context, info) { progress, downloaded, total ->
+                    updateState = UpdateUiState(UpdateKind.DOWNLOADING, release = info, downloadedBytes = downloaded, totalBytes = total)
+                }
+                updateState = UpdateUiState(UpdateKind.READY, release = info, file = file)
+            } catch (e: Exception) {
+                updateState = UpdateUiState(UpdateKind.ERROR, release = info, error = e.message ?: e.toString())
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val file = updateState.file ?: return
+        val info = updateState.release
+        updateState = UpdateUiState(UpdateKind.INSTALLING, release = info, file = file)
+        openInstaller(context, file)
+        scope.launch {
+            delay(1500)
+            updateState = UpdateUiState(UpdateKind.READY, release = info, file = file)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (updateCheckEnabled) checkForUpdates(false)
+    }
+
+    LaunchedEffect(screen, showUpdatesPanel, connection?.baseUrl) {
+        val c = connection
+        updatesServerInfo = c?.info
+        if (c != null && (screen == BridgeScreen.UPDATES || showUpdatesPanel)) {
+            try {
+                updatesServerInfo = withContext(Dispatchers.IO) { PcClient(c.baseUrl, c.authHash).info() }
+            } catch (e: Exception) {
+                // keep the connect-time info
+            }
+        }
     }
 
     fun openListenerSettings() {
@@ -2256,10 +2394,42 @@ internal fun AndrewBridgeApp() {
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    if (BridgeScreen.UPDATES !in menuHidden) {
+                        NavigationDrawerItem(
+                            selected = screen == BridgeScreen.UPDATES,
+                            onClick = {
+                                if (connection == null) {
+                                    showUpdatesPanel = true
+                                    showConnectPanel = false
+                                    showSettingsPanel = false
+                                    showCreditsPanel = false
+                                    screen = BridgeScreen.HOME
+                                } else {
+                                    screen = BridgeScreen.UPDATES
+                                }
+                                scope.launch { drawerState.close() }
+                            },
+                            icon = { SectionIcon(BridgeScreen.UPDATES) },
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(sectionLabel(BridgeScreen.UPDATES, appLang), modifier = Modifier.weight(1f))
+                                    if (showUpdateBadge && updateAvailable) UpdateBadge()
+                                }
+                            }
+                        )
+                    }
                     NavigationDrawerItem(
                         selected = screen == BridgeScreen.CREDITS,
                         onClick = {
-                            screen = BridgeScreen.CREDITS
+                            if (connection == null) {
+                                showCreditsPanel = true
+                                showConnectPanel = false
+                                showSettingsPanel = false
+                                showUpdatesPanel = false
+                                screen = BridgeScreen.HOME
+                            } else {
+                                screen = BridgeScreen.CREDITS
+                            }
                             scope.launch { drawerState.close() }
                         },
                         icon = { SectionIcon(BridgeScreen.CREDITS) },
@@ -2302,6 +2472,9 @@ internal fun AndrewBridgeApp() {
                         titleContentColor = Color.White
                     ),
                     actions = {
+                        LanguageMiniButton(appLang) {
+                            setLangPref(if (appLang == AppLang.RU) "en" else "ru")
+                        }
                         IconButton(
                             onClick = { startThemeTransition(!dark) },
                             modifier = Modifier.onGloballyPositioned { coords ->
@@ -2330,6 +2503,65 @@ internal fun AndrewBridgeApp() {
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    if (startMenuEnabled) {
+                        Text("Andrew's Bridge", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "$currentVersionName · build $currentBuild",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StartMenuCard(
+                            title = tr(appLang, "Настройки", "Settings"),
+                            subtitle = tr(appLang, "Пресеты, тема, фон, язык и обновления — применяются сразу", "Presets, theme, background, language & updates — apply instantly"),
+                            icon = { SectionIcon(BridgeScreen.SETTINGS, Modifier.size(24.dp)) },
+                            onClick = {
+                                showSettingsPanel = !showSettingsPanel
+                                if (showSettingsPanel) { showConnectPanel = false; showUpdatesPanel = false; showCreditsPanel = false }
+                            }
+                        )
+                        StartMenuCard(
+                            title = tr(appLang, "Обновления приложения", "App updates"),
+                            subtitle = when {
+                                !updateCheckEnabled -> tr(appLang, "Проверка отключена в настройках", "Checks are off in Settings")
+                                updateAvailable -> tr(appLang, "Доступна версия ${latestRelease?.tagName ?: ""} — нажми, чтобы обновить", "Version ${latestRelease?.tagName ?: ""} is available — tap to update")
+                                latestRelease != null -> tr(appLang, "Установлена самая новая версия (${latestRelease?.tagName ?: ""})", "You're on the latest version (${latestRelease?.tagName ?: ""})")
+                                updateState.kind == UpdateKind.ERROR -> tr(appLang, "Не удалось проверить обновления", "Could not check for updates")
+                                else -> tr(appLang, "Сверить версию с релизами на GitHub", "Compare against GitHub releases")
+                            },
+                            badge = showUpdateBadge && updateAvailable,
+                            icon = { SectionIcon(BridgeScreen.UPDATES, Modifier.size(24.dp)) },
+                            onClick = {
+                                showUpdatesPanel = !showUpdatesPanel
+                                if (showUpdatesPanel) { showConnectPanel = false; showSettingsPanel = false; showCreditsPanel = false; if (updateCheckEnabled && latestRelease == null) checkForUpdates(false) }
+                            }
+                        )
+                        StartMenuCard(
+                            title = tr(appLang, "Подключения к ПК", "PC connections"),
+                            subtitle = tr(appLang, "Тот же поиск серверов и вход по паролю", "The same server search and password sign-in"),
+                            icon = { Icon(painterResource(R.drawable.ic_monitor), contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary) },
+                            onClick = {
+                                showConnectPanel = !showConnectPanel
+                                if (showConnectPanel) { showSettingsPanel = false; showUpdatesPanel = false; showCreditsPanel = false }
+                            }
+                        )
+                        StartMenuCard(
+                            title = "Credits",
+                            subtitle = tr(appLang, "Кто сделал этот проект", "Who made this project"),
+                            icon = { SectionIcon(BridgeScreen.CREDITS, Modifier.size(24.dp)) },
+                            onClick = {
+                                showCreditsPanel = !showCreditsPanel
+                                if (showCreditsPanel) { showConnectPanel = false; showSettingsPanel = false; showUpdatesPanel = false }
+                            }
+                        )
+                        StartMenuCard(
+                            title = tr(appLang, "Выход", "Exit"),
+                            subtitle = tr(appLang, "Закрыть приложение", "Close the app"),
+                            icon = { Icon(Icons.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary) },
+                            onClick = { (context as? Activity)?.finish() }
+                        )
+                    }
+
+                    if (!startMenuEnabled || showConnectPanel) {
                     Text(tr(appLang, "Найти мой компьютер", "Find my computer"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
                         tr(appLang, "Запусти на ПК сервер AndrewBridge, и телефон найдёт его в сети сам. Либо введи адрес вручную.", "Launch the AndrewBridge server on your PC and the phone will find it on the network itself. Or enter the address manually."),
@@ -2474,6 +2706,50 @@ internal fun AndrewBridgeApp() {
                         }
                     }
 
+                    } // end of connect panel
+
+                    if (showUpdatesPanel) {
+                        UpdatesSection(
+                            appLang = appLang,
+                            currentVersion = currentVersionName,
+                            currentBuild = currentBuild,
+                            state = updateState,
+                            serverInfo = updatesServerInfo,
+                            checkEnabled = updateCheckEnabled,
+                            onRecheck = { checkForUpdates(true) },
+                            onDownload = { downloadUpdate() },
+                            onInstall = { installDownloadedUpdate() },
+                            onOpenSettings = {
+                                showUpdatesPanel = false
+                                showSettingsPanel = true
+                            }
+                        )
+                    }
+
+                    if (showCreditsPanel) {
+                        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(tr(appLang, "Авторы", "Credits"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                CreditRow(role = tr(appLang, "Тестер", "Tester"), name = "Andrew1284prod")
+                                CreditRow(role = tr(appLang, "Двигатель прогресса", "Engine of progress"), name = "Andrew1284prod")
+                                CreditRow(role = tr(appLang, "Разработчик идей", "Idea developer"), name = "Andrew1284prod")
+                                CreditRow(role = tr(appLang, "Кодер", "Coder"), name = "AI")
+                                Text(
+                                    tr(appLang, "Andrew's Bridge — телефон, ПК и одна локальная сеть. By andrew1284prod", "Andrew's Bridge — phone, PC and one local network. By andrew1284prod"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "$currentVersionName · build $currentBuild",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+
+                    if (!startMenuEnabled || showSettingsPanel) {
                     SettingsSection(
                         conn = null,
                         themeMode = themeMode,
@@ -2503,9 +2779,23 @@ internal fun AndrewBridgeApp() {
                         autoconnectEnabled = autoconnectEnabled,
                         onAutoconnect = { setAutoconnectEnabled(it) },
                         appLang = appLang,
-                        langPref = langPref,
-                        onLangPref = { setLangPref(it) }
+                        interactionPreset = interactionPreset,
+                        onPreset = { applyPreset(it) },
+                        updateCheckEnabled = updateCheckEnabled,
+                        onUpdateCheckEnabled = { setUpdateCheckEnabled(it) },
+                        updateWifiOnly = updateWifiOnly,
+                        onUpdateWifiOnly = { setUpdateWifiOnly(it) },
+                        startMenuEnabled = startMenuEnabled,
+                        onStartMenuEnabled = { setStartMenuEnabled(it) },
+                        showUpdateBadge = showUpdateBadge,
+                        onShowUpdateBadge = { setShowUpdateBadge(it) },
+                        onOpenUpdates = {
+                            showSettingsPanel = false
+                            showUpdatesPanel = true
+                            if (updateCheckEnabled && latestRelease == null) checkForUpdates(false)
+                        }
                     )
+                    } // end of settings panel
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -2566,6 +2856,46 @@ internal fun AndrewBridgeApp() {
                                         HomeStatCard(Modifier.weight(1f), conn.info.apkCount.toString(), tr(appLang, "APK", "APKs"))
                                         HomeStatCard(Modifier.weight(1f), (conn.info.shareCount + conn.info.inboxCount).toString(), tr(appLang, "Файлов", "Files"))
                                         HomeStatCard(Modifier.weight(1f), formatSize(conn.info.diskFree, appLang), tr(appLang, "Диск", "Disk"))
+                                    }
+                                }
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(24.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        tonalElevation = 1.dp,
+                                        modifier = Modifier.fillMaxWidth().clickable { screen = BridgeScreen.UPDATES }
+                                    ) {
+                                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                Modifier.size(44.dp).clip(CircleShape)
+                                                    .background(if (dark) MaterialTheme.colorScheme.primaryContainer else Color.White)
+                                                    .then(if (dark) Modifier else Modifier.border(1.dp, Color(0xFFE2E8F0), CircleShape)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                SectionIcon(BridgeScreen.UPDATES, Modifier.size(22.dp), tint = if (dark) Color.Unspecified else Color(0xFF0E7490))
+                                            }
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(sectionLabel(BridgeScreen.UPDATES, appLang), fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    when {
+                                                        !updateCheckEnabled -> tr(appLang, "Проверка обновлений отключена", "Update checks are off")
+                                                        updateAvailable -> tr(appLang, "Доступна версия ${latestRelease?.tagName ?: ""} — нажми, чтобы обновить", "Version ${latestRelease?.tagName ?: ""} is available — tap to update")
+                                                        latestRelease != null -> tr(appLang, "Установлена самая новая версия (${latestRelease?.tagName ?: ""})", "You're on the latest version (${latestRelease?.tagName ?: ""})")
+                                                        updateState.kind == UpdateKind.ERROR -> tr(appLang, "Не удалось проверить обновления", "Could not check for updates")
+                                                        updateState.kind == UpdateKind.SKIPPED_WIFI -> tr(appLang, "Автопроверка пропущена (только Wi-Fi)", "Auto-check skipped (Wi-Fi only)")
+                                                        else -> tr(appLang, "Проверяем релизы на GitHub…", "Checking GitHub releases…")
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (showUpdateBadge && updateAvailable) {
+                                                UpdateBadge()
+                                                Spacer(Modifier.width(8.dp))
+                                            }
+                                            Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
                                 item {
@@ -4657,6 +4987,25 @@ internal fun AndrewBridgeApp() {
                                 }
                             }
                         }
+                        BridgeScreen.UPDATES -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                UpdatesSection(
+                                    appLang = appLang,
+                                    currentVersion = currentVersionName,
+                                    currentBuild = currentBuild,
+                                    state = updateState,
+                                    serverInfo = updatesServerInfo ?: conn.info,
+                                    checkEnabled = updateCheckEnabled,
+                                    onRecheck = { checkForUpdates(true) },
+                                    onDownload = { downloadUpdate() },
+                                    onInstall = { installDownloadedUpdate() },
+                                    onOpenSettings = { screen = BridgeScreen.SETTINGS }
+                                )
+                            }
+                        }
                         BridgeScreen.CREDITS -> {
                             Column(
                                 modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
@@ -4731,8 +5080,17 @@ internal fun AndrewBridgeApp() {
                         autoconnectEnabled = autoconnectEnabled,
                         onAutoconnect = { setAutoconnectEnabled(it) },
                         appLang = appLang,
-                        langPref = langPref,
-                        onLangPref = { setLangPref(it) }
+                        interactionPreset = interactionPreset,
+                        onPreset = { applyPreset(it) },
+                        updateCheckEnabled = updateCheckEnabled,
+                        onUpdateCheckEnabled = { setUpdateCheckEnabled(it) },
+                        updateWifiOnly = updateWifiOnly,
+                        onUpdateWifiOnly = { setUpdateWifiOnly(it) },
+                        startMenuEnabled = startMenuEnabled,
+                        onStartMenuEnabled = { setStartMenuEnabled(it) },
+                        showUpdateBadge = showUpdateBadge,
+                        onShowUpdateBadge = { setShowUpdateBadge(it) },
+                        onOpenUpdates = { screen = BridgeScreen.UPDATES }
                                     )
                                 }
                                 item {
@@ -4781,6 +5139,21 @@ internal fun AndrewBridgeApp() {
                                                 }
                                                 )
                                                 }
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                SectionIcon(BridgeScreen.UPDATES, Modifier.size(22.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Column(Modifier.weight(1f)) {
+                                                Text(sectionLabel(BridgeScreen.UPDATES, appLang))
+                                                Text(tr(appLang, "Всегда предпоследний, перемещать нельзя", "Always second-to-last, cannot be moved"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Switch(
+                                                checked = BridgeScreen.UPDATES !in menuHidden,
+                                                onCheckedChange = { on ->
+                                                    menuHidden = if (on) menuHidden - BridgeScreen.UPDATES else menuHidden + BridgeScreen.UPDATES
+                                                    persistMenuPrefs()
+                                                }
+                                                )
                                             }
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 SectionIcon(BridgeScreen.CREDITS, Modifier.size(22.dp))
