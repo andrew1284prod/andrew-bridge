@@ -5113,7 +5113,7 @@ private fun AndrewBridgeApp() {
                                         CreditRow(role = tr(appLang, "Тестер", "Tester"), name = "Andrew1284prod")
                                         CreditRow(role = tr(appLang, "Двигатель прогресса", "Engine of progress"), name = "Andrew1284prod")
                                         CreditRow(role = tr(appLang, "Разработчик идей", "Idea developer"), name = "Andrew1284prod")
-                                        CreditRow(role = tr(appLang, "Кодер", "Coder"), name = "Muse Ember 1.1 Free (OpenCode)")
+                                        CreditRow(role = tr(appLang, "Кодер", "Coder"), name = "AI")
                                     }
                                 }
                                 Text(
