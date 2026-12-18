@@ -205,7 +205,8 @@ requirements.txt      textual + dbus-fast для ручного запуска (
 ## Credits
 
 Тестер, двигатель прогресса и разработчик идей — **Andrew1284prod**.
-Кодер — **Muse Ember 1.1 Free (OpenCode)**.
+
+**AI-Assisted:** автор — не кодер, код пишет ИИ — **Muse Ember 1.1 Free (OpenCode)**.
 
 ## Лицензия
 
