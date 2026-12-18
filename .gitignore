@@ -1,0 +1,29 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+local.properties
+**/build/
+outputs/
+.idea/
+*.iml
+captures/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Distribution artifacts (published as GitHub Release assets, not in git)
+dist/
+*.AppImage
+*.apk
+
+# Local notes and machine-specific files (never published)
+bugreports.aitxt
+CLAUDE.md
+AGENTS.md
+
+# OS noise
+.DS_Store

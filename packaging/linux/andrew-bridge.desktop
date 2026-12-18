@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Andrew's Bridge
+Comment=Сервер Andrew's Bridge (TUI): файлы, уведомления и геймпад телефона на ПК
+Exec=andrew-bridge
+Icon=andrew-bridge
+Terminal=true
+Categories=Network;RemoteAccess;
+Keywords=bridge;server;android;gamepad;
+StartupWMClass=AndrewsBridge

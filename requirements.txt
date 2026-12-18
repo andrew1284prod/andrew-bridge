@@ -1,0 +1,6 @@
+# PC server is stdlib-only. These are needed by the TUI (textual),
+# the installer app (textual) and tray_app.py (dbus-fast).
+# packaging/linux/install.sh and build-appimage.sh install the same
+# pinned ranges into their own venv / bundled Python.
+textual>=8,<9
+dbus-fast>=2,<4
