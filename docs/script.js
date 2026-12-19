@@ -26,6 +26,7 @@
     });
     if (langToggle) langToggle.textContent = lang === "ru" ? "EN" : "RU";
     heroLabel();
+    renderChangelog();
   }
 
   if (langToggle) {
@@ -94,6 +95,7 @@
         if (/\.apk$/i.test(asset.name)) {
           var androidBtn = document.getElementById("dlAndroidBtn");
           if (androidBtn) androidBtn.href = asset.browser_download_url;
+          document.querySelectorAll("[data-release-apk-name]").forEach(function (el) { el.textContent = asset.name; });
           document.querySelectorAll("[data-size-android]").forEach(function (el) { el.textContent = formatMb(asset.size); });
         }
         if (/\.AppImage$/i.test(asset.name)) {
@@ -123,17 +125,78 @@
     })
     .catch(function () {});
 
+  /* ---------- changelog: rendered from the same releases fetch ---------- */
+  var releasesCache = null;
+
+  function renderChangelog() {
+    var list = document.getElementById("changelogList");
+    if (!list || !releasesCache) return;
+    list.textContent = "";
+    releasesCache.slice(0, 5).forEach(function (rel, index) {
+      var card = document.createElement("article");
+      card.className = "release-card";
+
+      var head = document.createElement("div");
+      head.className = "release-head";
+      var tag = document.createElement("span");
+      tag.className = "release-tag";
+      tag.textContent = rel.tag_name || "";
+      head.appendChild(tag);
+      if (index === 0) {
+        var latest = document.createElement("span");
+        latest.className = "release-latest";
+        latest.textContent = lang === "ru" ? "последний релиз" : "latest release";
+        head.appendChild(latest);
+      }
+      var date = document.createElement("span");
+      date.className = "release-date";
+      date.textContent = (rel.published_at || "").slice(0, 10);
+      head.appendChild(date);
+      var link = document.createElement("a");
+      link.href = rel.html_url || "#";
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      link.className = "release-link";
+      link.textContent = lang === "ru" ? "Страница релиза +" : "Release page +";
+      head.appendChild(link);
+      card.appendChild(head);
+
+      var title = document.createElement("strong");
+      title.className = "release-name";
+      title.textContent = rel.name || rel.tag_name || "";
+      card.appendChild(title);
+
+      var bodyText = (rel.body || "").trim();
+      if (bodyText) {
+        var p = document.createElement("p");
+        p.className = "release-body";
+        p.textContent = bodyText.length > 340 ? bodyText.slice(0, 340).trim() + "…" : bodyText;
+        card.appendChild(p);
+      }
+      list.appendChild(card);
+    });
+  }
+
   fetch(API + "/releases?per_page=100", { headers: { Accept: "application/vnd.github+json" } })
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
     .then(function (releases) {
+      releasesCache = releases || [];
       var total = 0;
-      (releases || []).forEach(function (rel) {
+      releasesCache.forEach(function (rel) {
         (rel.assets || []).forEach(function (asset) { total += asset.download_count || 0; });
       });
       var el = document.getElementById("statDownloads");
       if (el) el.textContent = formatCompact(total);
+      renderChangelog();
     })
-    .catch(function () {});
+    .catch(function () {
+      var list = document.getElementById("changelogList");
+      if (list) {
+        list.textContent = lang === "ru"
+          ? "Не удалось загрузить релизы с GitHub. Список — на странице релизов репозитория."
+          : "Could not load releases from GitHub. See the repository releases page.";
+      }
+    });
 
   /* ---------- scroll reveal ---------- */
   if ("IntersectionObserver" in window) {

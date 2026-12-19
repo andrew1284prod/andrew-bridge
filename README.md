@@ -9,7 +9,6 @@
 всё управляется с телефона, сервер живёт на ПК.
 
 [![Latest release](https://img.shields.io/github/v/release/andrew1284prod/andrew-bridge?label=release)](https://github.com/andrew1284prod/andrew-bridge/releases)
-[![Version](https://img.shields.io/badge/version-45--YOLO-blue)](#)
 [![Android](https://img.shields.io/badge/Android-API%2029%2B-green)](#)
 [![Python](https://img.shields.io/badge/Python-%E2%89%A5%203.10-blue)](#)
 [![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)](#)
@@ -207,9 +206,13 @@ requirements.txt      textual + dbus-fast для ручного запуска (
 
 ## Версии
 
-Текущая версия телефона — `45-YOLO` (`versionCode 45` в `app/build.gradle`).
-Релизы собираются из тегов вида `v45-YOLO` и содержат установщик AppImage
-и APK.
+Актуальная версия всегда видна в динамическом бейдже Latest release в
+начале README и на [сайте проекта](https://andrew1284prod.github.io/andrew-bridge/).
+В коде версия телефона задана полями `versionCode`/`versionName` в
+`app/build.gradle`, версия сервера — `APP_BUILD`/`APP_BUILD_NAME` в
+`server/pc_server.py`; кредиты в приложении и TUI берут билд оттуда же
+автоматически. Релизы собираются из тегов вида `v<билд>-<тип>` и содержат
+установщик AppImage и APK.
 
 ## Credits
 
