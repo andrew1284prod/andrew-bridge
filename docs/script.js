@@ -87,6 +87,7 @@
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
     .then(function (rel) {
       var tag = rel.tag_name || "";
+      if (!releasesCache) { releasesCache = [rel]; renderChangelog(); }
       document.querySelectorAll("[data-release-tag]").forEach(function (el) { el.textContent = rel.name || tag; });
       document.querySelectorAll("[data-release-date]").forEach(function (el) {
         el.textContent = (rel.published_at || "").slice(0, 10);
@@ -177,7 +178,7 @@
     });
   }
 
-  fetch(API + "/releases?per_page=100", { headers: { Accept: "application/vnd.github+json" } })
+  fetch(API + "/releases?per_page=10", { headers: { Accept: "application/vnd.github+json" } })
     .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
     .then(function (releases) {
       releasesCache = releases || [];
@@ -191,7 +192,7 @@
     })
     .catch(function () {
       var list = document.getElementById("changelogList");
-      if (list) {
+      if (list && (!releasesCache || !releasesCache.length)) {
         list.textContent = lang === "ru"
           ? "Не удалось загрузить релизы с GitHub. Список — на странице релизов репозитория."
           : "Could not load releases from GitHub. See the repository releases page.";
