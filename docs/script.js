@@ -167,7 +167,11 @@
       title.textContent = rel.name || rel.tag_name || "";
       card.appendChild(title);
 
-      var bodyText = (rel.body || "").trim();
+      var bodyText = (rel.body || "").trim()
+        .replace(/\*\*/g, "")
+        .replace(/`/g, "")
+        .replace(/^#{1,6}\s+/gm, "")
+        .replace(/^>\s?/gm, "");
       if (bodyText) {
         var p = document.createElement("p");
         p.className = "release-body";
