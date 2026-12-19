@@ -229,7 +229,11 @@ internal fun AndrewBridgeApp() {
             (prefs.getString("saved_nick", "") ?: "").ifBlank { prefs.getString("saved_name", "") ?: "" }
         )
     }
-    var autoconnectEnabled by remember { mutableStateOf(prefs.getBoolean("autoconnect_enabled", true)) }
+    var mediaPollSec by remember { mutableStateOf(prefs.getFloat("media_poll_sec", 1f)) }
+    var monitorPollSec by remember { mutableStateOf(prefs.getFloat("monitor_poll_sec", 2f)) }
+    var foregroundPollSec by remember { mutableStateOf(prefs.getFloat("foreground_poll_sec", 25f)) }
+    var terminalPollSec by remember { mutableStateOf(prefs.getFloat("terminal_poll_sec", 20f)) }
+    var pcAutoconnect by remember { mutableStateOf(false) }
     var connectPassword by remember { mutableStateOf("") }
     var langPref by remember { mutableStateOf(prefs.getString("app_lang", "auto") ?: "auto") }
     val deviceLanguage = remember { Locale.getDefault().language }
@@ -486,16 +490,49 @@ internal fun AndrewBridgeApp() {
         prefs.edit().putBoolean("background_mode", value).apply()
         if (value) {
             startBridgeService(context)
-            toast(tr(appLang, "Фоновая служба запущена: автоподключение к ПК по имени", "Background service started: autoconnect to PC by nickname"))
+            toast(tr(appLang, "Фоновая служба запущена", "Background service started"))
         } else {
             stopBridgeService(context)
             toast(tr(appLang, "Фоновая служба остановлена", "Background service stopped"))
         }
     }
 
-    fun setAutoconnectEnabled(value: Boolean) {
-        autoconnectEnabled = value
-        prefs.edit().putBoolean("autoconnect_enabled", value).apply()
+    fun setMediaPollSec(value: Float) {
+        mediaPollSec = value
+        prefs.edit().putFloat("media_poll_sec", value).apply()
+    }
+
+    fun setMonitorPollSec(value: Float) {
+        monitorPollSec = value
+        prefs.edit().putFloat("monitor_poll_sec", value).apply()
+    }
+
+    fun setForegroundPollSec(value: Float) {
+        foregroundPollSec = value
+        prefs.edit().putFloat("foreground_poll_sec", value).apply()
+    }
+
+    fun setTerminalPollSec(value: Float) {
+        terminalPollSec = value
+        prefs.edit().putFloat("terminal_poll_sec", value).apply()
+    }
+
+    fun setPcAutoconnectForCurrent(value: Boolean) {
+        val c = connection ?: return
+        pcAutoconnect = value
+        setPcAutoconnectEnabled(prefs, c.info.nick.ifBlank { c.info.name }, c.baseUrl, value)
+    }
+
+    fun disconnectCurrentPc() {
+        connection = null
+        updatesServerInfo = null
+        pcAutoconnect = false
+        screen = BridgeScreen.HOME
+    }
+
+    LaunchedEffect(connection?.baseUrl, connection?.info?.nick, connection?.info?.name) {
+        val c = connection
+        pcAutoconnect = if (c == null) false else isPcAutoconnectEnabled(prefs, c.info.nick.ifBlank { c.info.name }, c.baseUrl)
     }
 
     fun setLangPref(value: String) {
@@ -524,19 +561,19 @@ internal fun AndrewBridgeApp() {
         when (preset) {
             InteractionPreset.DEFAULT -> {
                 setNotifToPc(true); setNotifFromPc(true); setClipboardEnabled(false)
-                setBackgroundEnabled(false); setAutoconnectEnabled(true); setUpdateWifiOnly(false)
+                setBackgroundEnabled(false); setUpdateWifiOnly(false)
             }
             InteractionPreset.BATTERY -> {
                 setNotifToPc(false); setNotifFromPc(true); setClipboardEnabled(false)
-                setBackgroundEnabled(false); setAutoconnectEnabled(true); setUpdateWifiOnly(true)
+                setBackgroundEnabled(false); setUpdateWifiOnly(true)
             }
             InteractionPreset.FULL -> {
                 setNotifToPc(true); setNotifFromPc(true); setClipboardEnabled(true)
-                setBackgroundEnabled(true); setAutoconnectEnabled(true); setUpdateWifiOnly(false)
+                setBackgroundEnabled(true); setUpdateWifiOnly(false)
             }
             InteractionPreset.QUIET -> {
                 setNotifToPc(false); setNotifFromPc(false); setClipboardEnabled(false)
-                setBackgroundEnabled(false); setAutoconnectEnabled(false); setUpdateWifiOnly(false)
+                setBackgroundEnabled(false); setUpdateWifiOnly(false)
             }
         }
     }
@@ -2117,29 +2154,29 @@ internal fun AndrewBridgeApp() {
         }
     }
 
-    LaunchedEffect(screen, connection?.baseUrl) {
+    LaunchedEffect(screen, connection?.baseUrl, mediaPollSec, monitorPollSec) {
         if (screen == BridgeScreen.CONTROL) {
             loadMediaState()
             while (true) {
-                delay(1000)
+                delay((mediaPollSec * 1000).toLong().coerceAtLeast(100L))
                 loadMediaState()
             }
         }
         if (screen == BridgeScreen.MONITOR) {
             loadMonitor()
             while (true) {
-                delay(2000)
+                delay((monitorPollSec * 1000).toLong().coerceAtLeast(100L))
                 loadMonitor()
             }
         }
     }
 
-    LaunchedEffect(screen, connection?.baseUrl, selectedTerminalId) {
+    LaunchedEffect(screen, connection?.baseUrl, selectedTerminalId, terminalPollSec) {
         if (screen == BridgeScreen.TERMINAL) {
             loadTerminalSessions()
             while (true) {
                 if (selectedTerminalId != null) {
-                    pollTerminalOutputOnce(waitSec = 20)
+                    pollTerminalOutputOnce(waitSec = terminalPollSec.toInt().coerceIn(1, 20))
                 } else {
                     delay(200)
                 }
@@ -2181,13 +2218,13 @@ internal fun AndrewBridgeApp() {
         if (backgroundEnabled) {
             startBridgeService(context)
             val base = prefs.getString("saved_base", "") ?: ""
-            if (base.isNotBlank() && connection == null) {
+            if (base.isNotBlank() && connection == null && isPcAutoconnectEnabled(prefs, savedNick.ifBlank { savedName }, base)) {
                 connectTo(base, expectedNick = savedNick.ifBlank { null }, silent = true)
             }
         }
     }
 
-    LaunchedEffect(connection?.baseUrl, notifFromPc, clipboardEnabled, backgroundEnabled) {
+    LaunchedEffect(connection?.baseUrl, notifFromPc, clipboardEnabled, backgroundEnabled, foregroundPollSec) {
         val conn = connection ?: return@LaunchedEffect
         if (backgroundEnabled) return@LaunchedEffect
         while (true) {
@@ -2195,7 +2232,7 @@ internal fun AndrewBridgeApp() {
                 withContext(Dispatchers.IO) {
                     val client = PcClient(conn.baseUrl, conn.authHash)
                     if (notifFromPc) {
-                        val messages = client.fetchOutbox(lastOutboxId, waitSec = 25)
+                        val messages = client.fetchOutbox(lastOutboxId, waitSec = foregroundPollSec.toInt().coerceIn(1, 25))
                         for (message in messages) {
                             showLocalNotification(context, message.title, message.text)
                             lastOutboxId = message.id
@@ -2209,7 +2246,7 @@ internal fun AndrewBridgeApp() {
                             lastClipText = phoneText
                             prefs.edit().putString("last_clip_text", phoneText).apply()
                         }
-                        val remote = client.clipboardWait(lastClipVersion, timeoutSec = 25)
+                        val remote = client.clipboardWait(lastClipVersion, timeoutSec = foregroundPollSec.toInt().coerceIn(1, 25))
                         lastClipVersion = remote.version
                         prefs.edit().putLong("last_clip_version", remote.version).apply()
                         if (remote.changed && remote.text.isNotBlank()) {
@@ -2227,7 +2264,7 @@ internal fun AndrewBridgeApp() {
                 // transient network errors are ignored; next loop retries
             }
             if (!notifFromPc && !clipboardEnabled) {
-                delay(4000)
+                delay((foregroundPollSec * 1000).toLong().coerceAtLeast(250L))
             }
         }
     }
@@ -2302,7 +2339,7 @@ internal fun AndrewBridgeApp() {
                 // Autoconnect by saved server nick: walk in as soon as the
                 // bound PC shows up in beacons, whatever its current IP is.
                 val nick = pc.nick.ifBlank { pc.name }
-                if (autoconnectEnabled && savedNick.isNotBlank() && nick.equals(savedNick, ignoreCase = true)) {
+                if (savedNick.isNotBlank() && nick.equals(savedNick, ignoreCase = true) && isPcAutoconnectEnabled(prefs, nick, pc.baseUrl)) {
                     val current = connection
                     val alreadyThere = current != null && current.baseUrl == pc.baseUrl
                     val samePc = current == null ||
@@ -2612,7 +2649,7 @@ internal fun AndrewBridgeApp() {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(savedNick.ifBlank { savedName }.ifBlank { tr(appLang, "Сохранённый ПК", "Saved PC") }, fontWeight = FontWeight.Bold)
                                     Text(savedBase.removePrefix("http://"), style = MaterialTheme.typography.bodySmall)
-                                    if (autoconnectEnabled) {
+                                    if (isPcAutoconnectEnabled(prefs, savedNick.ifBlank { savedName }, savedBase)) {
                                         Text(
                                             tr(appLang, "Автоподключение включено", "Autoconnect on"),
                                             style = MaterialTheme.typography.bodySmall,
@@ -2654,7 +2691,7 @@ internal fun AndrewBridgeApp() {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(pcNick, fontWeight = FontWeight.Bold)
                                         Text(pc.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        if (autoconnectEnabled && savedNick.isNotBlank() && pcNick.equals(savedNick, ignoreCase = true)) {
+                                        if (savedNick.isNotBlank() && pcNick.equals(savedNick, ignoreCase = true) && isPcAutoconnectEnabled(prefs, pcNick, pc.baseUrl)) {
                                             Text(
                                                 tr(appLang, "Автоподключение включено", "Autoconnect on"),
                                                 style = MaterialTheme.typography.bodySmall,
@@ -2776,9 +2813,15 @@ internal fun AndrewBridgeApp() {
                         onBackgroundEnabled = { setBackgroundEnabled(it) },
                         boundName = savedName,
                         boundNick = savedNick.ifBlank { savedName },
-                        autoconnectEnabled = autoconnectEnabled,
-                        onAutoconnect = { setAutoconnectEnabled(it) },
                         appLang = appLang,
+                        mediaPollSec = mediaPollSec,
+                        onMediaPollSec = { setMediaPollSec(it) },
+                        monitorPollSec = monitorPollSec,
+                        onMonitorPollSec = { setMonitorPollSec(it) },
+                        foregroundPollSec = foregroundPollSec,
+                        onForegroundPollSec = { setForegroundPollSec(it) },
+                        terminalPollSec = terminalPollSec,
+                        onTerminalPollSec = { setTerminalPollSec(it) },
                         interactionPreset = interactionPreset,
                         onPreset = { applyPreset(it) },
                         updateCheckEnabled = updateCheckEnabled,
@@ -2856,6 +2899,29 @@ internal fun AndrewBridgeApp() {
                                         HomeStatCard(Modifier.weight(1f), conn.info.apkCount.toString(), tr(appLang, "APK", "APKs"))
                                         HomeStatCard(Modifier.weight(1f), (conn.info.shareCount + conn.info.inboxCount).toString(), tr(appLang, "Файлов", "Files"))
                                         HomeStatCard(Modifier.weight(1f), formatSize(conn.info.diskFree, appLang), tr(appLang, "Диск", "Disk"))
+                                    }
+                                }
+                                item {
+                                    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            SwitchRow(
+                                                title = tr(appLang, "Автоподключение к этому ПК", "Autoconnect to this PC"),
+                                                subtitle = tr(appLang, "Телефон сам зайдёт на ${conn.info.nick.ifBlank { conn.info.name }}, когда увидит его в сети, даже если сменился IP. Для других ПК — свой тумблер.", "The phone will sign in to ${conn.info.nick.ifBlank { conn.info.name }} by itself when it sees it on the network, even if the IP changed. Each PC has its own toggle."),
+                                                checked = pcAutoconnect,
+                                                onCheckedChange = { setPcAutoconnectForCurrent(it) }
+                                            )
+                                            OutlinedButton(
+                                                onClick = { disconnectCurrentPc() },
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    tr(appLang, "Отключиться от этого ПК", "Disconnect from this PC"),
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 item {
@@ -5032,7 +5098,7 @@ internal fun AndrewBridgeApp() {
                                 )
                                 Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(tr(appLang, "Сборка 43 — Yolo", "Build 43 — Yolo"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(tr(appLang, "Сборка", "Build") + " " + currentVersionName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                         Text(tr(appLang, "S — Stable: стабильный релиз", "S — Stable: a stable release"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(tr(appLang, "MRS — Maybe-Really-Stable: ну, почти стабильно", "MRS — Maybe-Really-Stable: well, almost stable"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(tr(appLang, "BF — Bug-Fix: фикс багов", "BF — Bug-Fix: bug fixes"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -5077,9 +5143,15 @@ internal fun AndrewBridgeApp() {
                         onBackgroundEnabled = { setBackgroundEnabled(it) },
                         boundName = savedName,
                         boundNick = savedNick.ifBlank { savedName },
-                        autoconnectEnabled = autoconnectEnabled,
-                        onAutoconnect = { setAutoconnectEnabled(it) },
                         appLang = appLang,
+                        mediaPollSec = mediaPollSec,
+                        onMediaPollSec = { setMediaPollSec(it) },
+                        monitorPollSec = monitorPollSec,
+                        onMonitorPollSec = { setMonitorPollSec(it) },
+                        foregroundPollSec = foregroundPollSec,
+                        onForegroundPollSec = { setForegroundPollSec(it) },
+                        terminalPollSec = terminalPollSec,
+                        onTerminalPollSec = { setTerminalPollSec(it) },
                         interactionPreset = interactionPreset,
                         onPreset = { applyPreset(it) },
                         updateCheckEnabled = updateCheckEnabled,

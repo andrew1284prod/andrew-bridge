@@ -55,8 +55,6 @@ internal fun SettingsSection(
     onBackgroundEnabled: (Boolean) -> Unit,
     boundName: String,
     boundNick: String = boundName,
-    autoconnectEnabled: Boolean = true,
-    onAutoconnect: (Boolean) -> Unit = {},
     appLang: AppLang = AppLang.RU,
     interactionPreset: InteractionPreset = InteractionPreset.DEFAULT,
     onPreset: (InteractionPreset) -> Unit = {},
@@ -68,7 +66,15 @@ internal fun SettingsSection(
     onStartMenuEnabled: (Boolean) -> Unit = {},
     showUpdateBadge: Boolean = true,
     onShowUpdateBadge: (Boolean) -> Unit = {},
-    onOpenUpdates: () -> Unit = {}
+    onOpenUpdates: () -> Unit = {},
+    mediaPollSec: Float = 1f,
+    onMediaPollSec: (Float) -> Unit = {},
+    monitorPollSec: Float = 2f,
+    onMonitorPollSec: (Float) -> Unit = {},
+    foregroundPollSec: Float = 25f,
+    onForegroundPollSec: (Float) -> Unit = {},
+    terminalPollSec: Float = 20f,
+    onTerminalPollSec: (Float) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(tr(appLang, "Настройки", "Settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -186,30 +192,20 @@ internal fun SettingsSection(
                     checked = clipboardEnabled,
                     onCheckedChange = onClipboardEnabled
                 )
-                Text(tr(appLang, "Фоновая работа и автоподключение", "Background work and autoconnect"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                Text(tr(appLang, "Фоновая работа", "Background work"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 SwitchRow(
                     title = tr(appLang, "Фоновая служба", "Background service"),
                     subtitle = if (boundName.isNotBlank()) {
                         tr(appLang, "Держит связь с ПК по имени «$boundName»: найдёт его в сети, даже если сменился IP", "Keeps the link to the PC named '$boundName': finds it on the network even if the IP changed")
                     } else {
-                        tr(appLang, "Сначала подключись к ПК один раз — имя запомнится для автоподключения", "Connect to a PC once first — the name will be remembered for autoconnect")
+                        tr(appLang, "Сначала подключись к ПК один раз — имя запомнится для фоновой службы", "Connect to a PC once first — the name will be remembered for the background service")
                     },
                     checked = backgroundEnabled,
                     onCheckedChange = onBackgroundEnabled
                 )
-                SwitchRow(
-                    title = tr(appLang, "Автоподключение по нику", "Autoconnect by nickname"),
-                    subtitle = when {
-                        boundNick.isBlank() -> tr(appLang, "Сначала подключись к ПК один раз — ник запомнится", "Connect to a PC once first — the nickname will be remembered")
-                        autoconnectEnabled -> tr(appLang, "Включено: телефон сам зайдёт на «$boundNick», даже если сменился IP", "On: the phone will sign in to '$boundNick' by itself, even if the IP changed")
-                        else -> tr(appLang, "Выключено: на «$boundNick» — только вручную", "Off: '$boundNick' is manual only")
-                    },
-                    checked = autoconnectEnabled,
-                    onCheckedChange = onAutoconnect
-                )
                 if (boundNick.isNotBlank()) {
                     Text(
-                        tr(appLang, "Автоподключение: ${if (autoconnectEnabled) "вкл" else "выкл"} · ник сервера: $boundNick", "Autoconnect: ${if (autoconnectEnabled) "on" else "off"} · server nick: $boundNick"),
+                        tr(appLang, "Ник сервера: $boundNick · автоподключение настраивается на главном экране для текущего ПК", "Server nick: $boundNick · autoconnect is set on the Home screen for the current PC"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = FontFamily.Monospace
@@ -241,6 +237,68 @@ internal fun SettingsSection(
                 OutlinedButton(onClick = onSendClipboardNow, enabled = conn != null, shape = RoundedCornerShape(14.dp)) {
                     Text(tr(appLang, "Отправить буфер телефона на ПК сейчас", "Send phone clipboard to PC now"))
                 }
+            }
+        }
+
+        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(tr(appLang, "Частота обновления разделов", "Section refresh rates"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    tr(appLang, "Как часто телефон опрашивает ПК, пока открыт соответствующий раздел. Меньше — отзывчивее, но больше трафика и нагрузки.", "How often the phone polls the PC while a section is open. Lower is snappier, higher is gentler on traffic and battery."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                RefreshRateRow(
+                    title = tr(appLang, "Управление: что играет и громкость", "Control: now playing & volume"),
+                    subtitle = tr(appLang, "Опрос состояния медиа в разделе «Управление»", "Media-state polling in the Control section"),
+                    options = listOf("0.5s" to 0.5f, "1s" to 1f, "2s" to 2f, "5s" to 5f),
+                    selected = mediaPollSec,
+                    onSelect = onMediaPollSec
+                )
+                RefreshRateRow(
+                    title = tr(appLang, "Мониторинг системы", "System monitoring"),
+                    subtitle = tr(appLang, "Опрос /api/monitor в разделе «Мониторинг»", "Polling /api/monitor in the Monitoring section"),
+                    options = listOf("2s" to 2f, "5s" to 5f, "10s" to 10f),
+                    selected = monitorPollSec,
+                    onSelect = onMonitorPollSec
+                )
+                RefreshRateRow(
+                    title = tr(appLang, "Уведомления и буфер при открытом приложении", "Notifications & clipboard while open"),
+                    subtitle = tr(appLang, "Сервер держит запрос до следующего события или этого интервала", "The server holds each request until the next event or this interval"),
+                    options = listOf("5s" to 5f, "15s" to 15f, "25s" to 25f),
+                    selected = foregroundPollSec,
+                    onSelect = onForegroundPollSec
+                )
+                RefreshRateRow(
+                    title = tr(appLang, "Терминал: вывод", "Terminal: output"),
+                    subtitle = tr(appLang, "Ожидание вывода сессии в разделе «Терминал»", "Session output wait in the Terminal section"),
+                    options = listOf("2s" to 2f, "10s" to 10f, "20s" to 20f),
+                    selected = terminalPollSec,
+                    onSelect = onTerminalPollSec
+                )
+            }
+        }
+    }
+}
+
+// One refresh-rate picker: a horizontally scrollable row of FilterChips.
+@Composable
+internal fun RefreshRateRow(
+    title: String,
+    subtitle: String,
+    options: List<Pair<String, Float>>,
+    selected: Float,
+    onSelect: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { (label, value) ->
+                FilterChip(selected = selected == value, onClick = { onSelect(value) }, label = { Text(label) })
             }
         }
     }

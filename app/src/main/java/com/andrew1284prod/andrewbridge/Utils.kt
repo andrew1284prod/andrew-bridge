@@ -9,6 +9,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.graphics.Bitmap
@@ -326,6 +327,21 @@ internal fun openFileIntent(context: Context, file: File, mimeType: String) {
     } catch (e: Exception) {
         Toast.makeText(context, deviceTr("Не удалось открыть файл: ${e.message}", "Could not open file: ${e.message}"), Toast.LENGTH_LONG).show()
     }
+}
+
+// Per-connection autoconnect (build 45+): the toggle lives on the Home
+// screen for the currently connected PC, keyed by its nickname (or address
+// when the server reports no nickname).
+internal fun pcAutoconnectKey(nick: String, baseUrl: String): String {
+    val id = nick.trim().ifBlank { baseUrl.removePrefix("http://").removePrefix("https://").substringBefore("/") }
+    return "autoconnect_pc_" + id.lowercase()
+}
+
+internal fun isPcAutoconnectEnabled(prefs: SharedPreferences, nick: String, baseUrl: String): Boolean =
+    prefs.getBoolean(pcAutoconnectKey(nick, baseUrl), false)
+
+internal fun setPcAutoconnectEnabled(prefs: SharedPreferences, nick: String, baseUrl: String, value: Boolean) {
+    prefs.edit().putBoolean(pcAutoconnectKey(nick, baseUrl), value).apply()
 }
 
 internal fun shareCacheFile(context: Context, file: File, mimeType: String) {

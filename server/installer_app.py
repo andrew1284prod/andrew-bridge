@@ -23,7 +23,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Checkbox, Footer, Header, Label, RadioButton, RadioSet, RichLog
 from textual import work
 
-VERSION = "44-NSIG"
+VERSION = "45-YOLO"
 
 
 class InstallerApp(App):

@@ -9,7 +9,7 @@
 всё управляется с телефона, сервер живёт на ПК.
 
 [![Latest release](https://img.shields.io/github/v/release/andrew1284prod/andrew-bridge?label=release)](https://github.com/andrew1284prod/andrew-bridge/releases)
-[![Version](https://img.shields.io/badge/version-44--NSIG-blue)](#)
+[![Version](https://img.shields.io/badge/version-45--YOLO-blue)](#)
 [![Android](https://img.shields.io/badge/Android-API%2029%2B-green)](#)
 [![Python](https://img.shields.io/badge/Python-%E2%89%A5%203.10-blue)](#)
 [![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)](#)
@@ -42,8 +42,10 @@
   вибрация из игр обратно на телефон.
 - **Терминал** — настоящие PTY-сессии shell на ПК (несколько сессий, ввод,
   быстрые клавиши), выполняются под пользователем владельца.
-- **Фоновая служба** — автоподключение по нику сервера (UDP-beacon),
-  перезапуск после перезагрузки телефона, опрос уведомлений в фоне.
+- **Фоновая служба** — перезапуск после перезагрузки телефона, опрос
+  уведомлений в фоне. Автоподключение настраивается отдельно для каждого ПК
+  тумблером на главном экране (по UDP-beacon, даже если сменился IP), там же
+  кнопка «Отключиться от этого ПК».
 - **Язык** — интерфейс телефона и TUI: русский/английский; на телефоне язык
   переключается мини-кнопкой рядом с иконкой темы в шапке (с побуквенной
   анимацией), по умолчанию — язык системы.
@@ -205,8 +207,8 @@ requirements.txt      textual + dbus-fast для ручного запуска (
 
 ## Версии
 
-Текущая версия телефона — `44-NSIG` (`versionCode 44` в `app/build.gradle`).
-Релизы собираются из тегов вида `v44-NSIG` и содержат установщик AppImage
+Текущая версия телефона — `45-YOLO` (`versionCode 45` в `app/build.gradle`).
+Релизы собираются из тегов вида `v45-YOLO` и содержат установщик AppImage
 и APK.
 
 ## Credits

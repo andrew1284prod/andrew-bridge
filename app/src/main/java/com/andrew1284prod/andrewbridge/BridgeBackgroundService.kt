@@ -212,9 +212,9 @@ class BridgeBackgroundService : Service() {
     private fun startDiscovery() {
         val disc = PcDiscovery { pc ->
             try {
-                if (!prefs().getBoolean("autoconnect_enabled", true)) return@PcDiscovery
                 val boundName = boundNick(prefs())
                 if (boundName.isBlank()) return@PcDiscovery
+                if (!isPcAutoconnectEnabled(prefs(), boundName, pc.baseUrl)) return@PcDiscovery
                 val nick = pc.nick.ifBlank { pc.name }
                 if (!nick.equals(boundName, ignoreCase = true)) return@PcDiscovery
                 val base = pc.baseUrl

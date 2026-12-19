@@ -53,7 +53,8 @@ from textual.widgets import (
     TextArea,
 )
 
-VERSION = "44-NSIG"
+VERSION = "45-YOLO"
+BUILD_NUMBER, _, BUILD_SUFFIX = VERSION.partition("-")
 
 
 def sha256_hex(text: str) -> str:
@@ -376,7 +377,7 @@ class BridgeTuiApp(App):
                 "\n"
                 "Andrew's Bridge — телефон, ПК и одна локальная сеть. By andrew1284prod\n"
                 "\n"
-                "Сборка 44 — NSIG\n"
+                f"Сборка {BUILD_NUMBER} — {BUILD_SUFFIX}\n"
                 "S — Stable: стабильный релиз\n"
                 "MRS — Maybe-Really-Stable: ну, почти стабильно\n"
                 "BF — Bug-Fix: фикс багов\n"
@@ -391,7 +392,7 @@ class BridgeTuiApp(App):
                 "\n"
                 "Andrew's Bridge — phone, PC and one local network. By andrew1284prod\n"
                 "\n"
-                "Build 44 — NSIG\n"
+                f"Build {BUILD_NUMBER} — {BUILD_SUFFIX}\n"
                 "S — Stable: a stable release\n"
                 "MRS — Maybe-Really-Stable: well, almost stable\n"
                 "BF — Bug-Fix: bug fixes\n"

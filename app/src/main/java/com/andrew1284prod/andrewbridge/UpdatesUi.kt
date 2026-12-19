@@ -61,14 +61,8 @@ internal fun UpdatesSection(
 ) {
     val release = state.release
 
-    // Shimmering gradient in the header.
-    val transition = rememberInfiniteTransition(label = "updateGradient")
-    val shift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 500f,
-        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Reverse),
-        label = "gradientShift"
-    )
+    // Fixed dark plate in every theme (same colors as the Home hero) —
+    // never brightens with the theme.
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
@@ -77,13 +71,9 @@ internal fun UpdatesSection(
                     .fillMaxWidth()
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.tertiary,
-                                MaterialTheme.colorScheme.secondary
-                            ),
-                            start = Offset(shift, 0f),
-                            end = Offset(shift + 420f, 320f)
+                            colors = listOf(Color(0xFF083344), Color(0xFF0E7490), Color(0xFF0F766E)),
+                            start = Offset(0f, 0f),
+                            end = Offset(640f, 320f)
                         )
                     )
                     .padding(20.dp),

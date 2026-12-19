@@ -35,8 +35,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 VERSION = 2
-APP_BUILD = 44
-APP_BUILD_NAME = "44-NSIG"
+APP_BUILD = 45
+APP_BUILD_NAME = "45-YOLO"
 BEACON_PORT = 47474
 _BG_THREADS_STARTED = False
 
