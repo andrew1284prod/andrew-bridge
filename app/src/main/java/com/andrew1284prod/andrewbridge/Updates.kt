@@ -42,9 +42,9 @@ fun buildNumberOf(raw: String): Int =
     Regex("""^v?(\d+)""").find(raw.trim())?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
 
 fun currentAppVersionName(context: Context): String = try {
-    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "45-YOLO"
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "46-WIP"
 } catch (e: Exception) {
-    "45-YOLO"
+    "46-WIP"
 }
 
 fun isOnMeteredNetwork(context: Context): Boolean {

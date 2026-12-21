@@ -170,15 +170,17 @@ internal fun Sparkline(values: List<Float>, color: Color) {
 }
 
 @Composable
-internal fun SectionIcon(section: BridgeScreen, modifier: Modifier = Modifier, tint: Color = Color.Unspecified) {
+internal fun SectionIcon(section: BridgeScreen, modifier: Modifier = Modifier, tint: Color = androidx.compose.material3.LocalContentColor.current) {
     when (section) {
         BridgeScreen.HOME -> Icon(Icons.Filled.Home, contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.APKS -> Icon(painterResource(R.drawable.ic_inventory), contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.FILES -> Icon(painterResource(R.drawable.ic_folder), contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.CONTROL -> Icon(painterResource(R.drawable.ic_gamepad), contentDescription = null, modifier = modifier, tint = tint)
+        BridgeScreen.SCREEN -> Icon(painterResource(R.drawable.ic_videocam), contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.NOTES -> Icon(painterResource(R.drawable.ic_description), contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.TERMINAL -> Icon(painterResource(R.drawable.ic_terminal), contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.MONITOR -> Icon(painterResource(R.drawable.ic_monitor), contentDescription = null, modifier = modifier, tint = tint)
+        BridgeScreen.CLIPBOARD -> Icon(painterResource(R.drawable.ic_clipboard), contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.SETTINGS -> Icon(Icons.Filled.Settings, contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.UPDATES -> Icon(Icons.Filled.Refresh, contentDescription = null, modifier = modifier, tint = tint)
         BridgeScreen.CREDITS -> Icon(Icons.Filled.Info, contentDescription = null, modifier = modifier, tint = tint)
@@ -190,9 +192,11 @@ internal fun sectionLabel(section: BridgeScreen, appLang: AppLang): String = whe
     BridgeScreen.APKS -> tr(appLang, "Управление APK (Для разработчиков)", "APK Management (For developers)")
     BridgeScreen.FILES -> tr(appLang, "Файлы", "Files")
     BridgeScreen.CONTROL -> tr(appLang, "Управление", "Control")
+    BridgeScreen.SCREEN -> tr(appLang, "Экран ПК", "PC Screen")
     BridgeScreen.NOTES -> tr(appLang, "Заметки", "Notes")
     BridgeScreen.TERMINAL -> tr(appLang, "Терминал", "Terminal")
     BridgeScreen.MONITOR -> tr(appLang, "Мониторинг", "Monitoring")
+    BridgeScreen.CLIPBOARD -> tr(appLang, "Буфер обмена", "Clipboard")
     BridgeScreen.SETTINGS -> tr(appLang, "Настройки", "Settings")
     BridgeScreen.UPDATES -> tr(appLang, "Обновления приложения", "App updates")
     BridgeScreen.CREDITS -> "Credits"

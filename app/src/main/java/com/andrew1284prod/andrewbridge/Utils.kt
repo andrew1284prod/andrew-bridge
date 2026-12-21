@@ -131,7 +131,10 @@ fun writePhoneClipboard(context: Context, text: String) {
 
 fun showLocalNotification(context: Context, title: String, text: String) {
     try {
-        if (!hasPostNotificationsPermission(context)) return
+        if (!hasPostNotificationsPermission(context)) {
+            BridgeLog.w("Notify", "showLocalNotification skipped: POST_NOTIFICATIONS not granted")
+            return
+        }
         val channelId = "pc_bridge_messages"
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -156,8 +159,9 @@ fun showLocalNotification(context: Context, title: String, text: String) {
             .setContentIntent(pending)
             .build()
         manager.notify(System.currentTimeMillis().toInt(), notification)
+        BridgeLog.d("Notify", "showLocalNotification posted title=${title.take(60)}")
     } catch (e: Exception) {
-        // best effort
+        BridgeLog.w("Notify", "showLocalNotification failed", e)
     }
 }
 
@@ -355,5 +359,74 @@ internal fun shareCacheFile(context: Context, file: File, mimeType: String) {
         context.startActivity(Intent.createChooser(intent, deviceTr("Поделиться файлом", "Share file")))
     } catch (e: Exception) {
         Toast.makeText(context, deviceTr("Не удалось поделиться: ${e.message}", "Could not share: ${e.message}"), Toast.LENGTH_LONG).show()
+    }
+}
+
+const val CLIPBOARD_ASK_CHANNEL_ID = "clipboard_ask"
+const val CLIPBOARD_ASK_NOTIFICATION_ID = 4720
+const val ACTION_CLIPBOARD_APPLY = "com.andrew1284prod.andrewbridge.CLIPBOARD_APPLY"
+const val ACTION_CLIPBOARD_DISMISS = "com.andrew1284prod.andrewbridge.CLIPBOARD_DISMISS"
+const val EXTRA_CLIPBOARD_TEXT = "clipboard_text"
+
+fun showClipboardAskNotification(context: Context, text: String) {
+    try {
+        if (!hasPostNotificationsPermission(context)) {
+            BridgeLog.w("Clipboard", "ask notification skipped: no POST_NOTIFICATIONS permission")
+            return
+        }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CLIPBOARD_ASK_CHANNEL_ID,
+                deviceTr("Буфер обмена (подтверждение)", "Clipboard (confirmation)"),
+                NotificationManager.IMPORTANCE_LOW
+            )
+            channel.setSound(null, null)
+            channel.enableVibration(false)
+            manager.createNotificationChannel(channel)
+        }
+
+        val preview = text.take(100)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("open_screen", "clipboard")
+        }
+        val openPending = PendingIntent.getActivity(
+            context, 4721, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val applyIntent = Intent(context, ClipboardActionReceiver::class.java).apply {
+            action = ACTION_CLIPBOARD_APPLY
+            putExtra(EXTRA_CLIPBOARD_TEXT, text)
+        }
+        val applyPending = PendingIntent.getBroadcast(
+            context, 4722, applyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val dismissIntent = Intent(context, ClipboardActionReceiver::class.java).apply {
+            action = ACTION_CLIPBOARD_DISMISS
+        }
+        val dismissPending = PendingIntent.getBroadcast(
+            context, 4723, dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CLIPBOARD_ASK_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle(deviceTr("Буфер ПК обновился", "PC clipboard updated"))
+            .setContentText(preview)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
+            .setSilent(true)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setContentIntent(openPending)
+            .addAction(0, deviceTr("Применить", "Apply"), applyPending)
+            .addAction(0, deviceTr("Пропустить", "Skip"), dismissPending)
+            .build()
+        manager.notify(CLIPBOARD_ASK_NOTIFICATION_ID, notification)
+    } catch (e: Exception) {
+        BridgeLog.w("Clipboard", "showClipboardAskNotification failed", e)
     }
 }

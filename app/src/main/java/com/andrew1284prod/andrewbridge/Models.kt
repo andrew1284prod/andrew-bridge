@@ -15,9 +15,11 @@ enum class BridgeScreen {
     APKS,
     FILES,
     CONTROL,
+    SCREEN,
     NOTES,
     TERMINAL,
     MONITOR,
+    CLIPBOARD,
     SETTINGS,
     UPDATES,
     CREDITS
@@ -29,6 +31,12 @@ enum class InteractionPreset {
     BATTERY,
     FULL,
     QUIET
+}
+
+enum class ClipboardSyncMode {
+    OFF,
+    ASK,
+    ON
 }
 
 // Drawer sections the user can reorder/hide in Settings. Credits is NOT in
@@ -43,6 +51,7 @@ val MENU_SECTIONS: List<BridgeScreen> = listOf(
     BridgeScreen.MONITOR,
     BridgeScreen.APKS,
     BridgeScreen.TERMINAL,
+    BridgeScreen.CLIPBOARD,
     BridgeScreen.SETTINGS
 )
 
@@ -139,7 +148,17 @@ data class PcClipboard(
 data class RemoteApp(
     val id: String,
     val name: String,
-    val available: Boolean
+    val available: Boolean = true,
+    val command: String = "",
+    val icon: String = ""
+)
+
+data class QuickAction(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val title: String,
+    val type: String, // "app", "keys", "command"
+    val value: String, // app id / key combo text / shell command
+    val appName: String = ""
 )
 
 data class ExecResult(

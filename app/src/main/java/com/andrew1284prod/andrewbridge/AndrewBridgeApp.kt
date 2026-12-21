@@ -122,6 +122,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -188,6 +189,12 @@ internal fun AndrewBridgeApp() {
     val revealAnim = remember { Animatable(0f) }
     var revealBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var revealMaxRadius by remember { mutableStateOf(0f) }
+    var revealJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var motionBlurEnabled by remember { mutableStateOf(prefs.getBoolean("motion_blur_enabled", true)) }
+    fun setMotionBlurEnabled(value: Boolean) {
+        motionBlurEnabled = value
+        prefs.edit().putBoolean("motion_blur_enabled", value).apply()
+    }
     var themeButtonCenter by remember { mutableStateOf(Offset.Zero) }
 
     val staticScheme = if (dark) {
@@ -239,6 +246,7 @@ internal fun AndrewBridgeApp() {
     val deviceLanguage = remember { Locale.getDefault().language }
     val appLang = resolveAppLang(langPref, deviceLanguage)
     var screen by rememberSaveable { mutableStateOf(BridgeScreen.HOME) }
+    LaunchedEffect(screen) { BridgeLog.d("Nav", "screen=$screen") }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var menuOrder by remember { mutableStateOf(readMenuOrder(prefs)) }
     var menuHidden by remember { mutableStateOf(readMenuHidden(prefs)) }
@@ -248,6 +256,11 @@ internal fun AndrewBridgeApp() {
     var updateWifiOnly by remember { mutableStateOf(prefs.getBoolean("update_wifi_only", false)) }
     var showUpdateBadge by remember { mutableStateOf(prefs.getBoolean("update_badge", true)) }
     var startMenuEnabled by remember { mutableStateOf(prefs.getBoolean("start_menu_enabled", true)) }
+    var debugLoggingEnabled by remember { mutableStateOf(BridgeLog.isEnabled()) }
+    fun setDebugLoggingEnabled(value: Boolean) {
+        debugLoggingEnabled = value
+        BridgeLog.setEnabled(context, value)
+    }
     var interactionPreset by remember {
         mutableStateOf(
             runCatching { InteractionPreset.valueOf(prefs.getString("interaction_preset", "DEFAULT") ?: "DEFAULT") }
@@ -302,7 +315,20 @@ internal fun AndrewBridgeApp() {
     var lastUploaded by remember { mutableStateOf("") }
     var notifToPc by remember { mutableStateOf(prefs.getBoolean("notif_to_pc", true)) }
     var notifFromPc by remember { mutableStateOf(prefs.getBoolean("notif_from_pc", true)) }
-    var clipboardEnabled by remember { mutableStateOf(prefs.getBoolean("clipboard_sync", false)) }
+    var clipboardSyncMode by remember {
+        mutableStateOf(
+            runCatching {
+                ClipboardSyncMode.valueOf(
+                    prefs.getString("clipboard_sync_mode", null)
+                        ?: if (prefs.getBoolean("clipboard_sync", false)) "ON" else "OFF"
+                )
+            }.getOrDefault(ClipboardSyncMode.OFF)
+        )
+    }
+    val clipboardEnabled = clipboardSyncMode != ClipboardSyncMode.OFF
+    var pendingPcClipboard by remember { mutableStateOf("") }
+    var pcClipboardPreview by remember { mutableStateOf("") }
+    var phoneClipboardPreview by remember { mutableStateOf(readPhoneClipboard(context).orEmpty()) }
     var backgroundEnabled by remember { mutableStateOf(prefs.getBoolean("background_mode", false)) }
     var lastOutboxId by remember { mutableIntStateOf(prefs.getInt("last_outbox_id", 0)) }
     var lastClipText by remember { mutableStateOf(prefs.getString("last_clip_text", "") ?: "") }
@@ -313,6 +339,39 @@ internal fun AndrewBridgeApp() {
     var appsList by remember { mutableStateOf<List<RemoteApp>>(emptyList()) }
     var execCommandText by remember { mutableStateOf("") }
     var execOutput by remember { mutableStateOf("") }
+    fun parseQuickActions(raw: String?): List<QuickAction> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                QuickAction(
+                    id = o.optString("id", java.util.UUID.randomUUID().toString()),
+                    title = o.optString("title"),
+                    type = o.optString("type"),
+                    value = o.optString("value"),
+                    appName = o.optString("appName")
+                )
+            }.filter { it.title.isNotBlank() && it.type.isNotBlank() }
+        } catch (_: Exception) { emptyList() }
+    }
+    fun saveQuickActions(list: List<QuickAction>) {
+        val arr = org.json.JSONArray()
+        list.forEach { a ->
+            val o = org.json.JSONObject()
+            o.put("id", a.id); o.put("title", a.title); o.put("type", a.type); o.put("value", a.value); o.put("appName", a.appName)
+            arr.put(o)
+        }
+        prefs.edit().putString("quick_actions_v1", arr.toString()).apply()
+    }
+    var quickActions by remember { mutableStateOf(parseQuickActions(prefs.getString("quick_actions_v1", null))) }
+    var quickActionsHidden by remember { mutableStateOf(prefs.getBoolean("quick_actions_hidden", false)) }
+    var showAddQuickAction by remember { mutableStateOf(false) }
+    var newQaTitle by remember { mutableStateOf("") }
+    var newQaType by remember { mutableStateOf("app") }
+    var newQaValue by remember { mutableStateOf("") }
+    var newQaAppName by remember { mutableStateOf("") }
+    var allAppsForPicker by remember { mutableStateOf<List<RemoteApp>>(emptyList()) }
     var powerConfirm by remember { mutableStateOf<String?>(null) }
     var mediaState by remember { mutableStateOf(MediaStateInfo(emptyList(), 0f, false)) }
     var volumeDragValue by remember { mutableStateOf<Float?>(null) }
@@ -402,6 +461,47 @@ internal fun AndrewBridgeApp() {
     val scope = rememberCoroutineScope()
     val handler = remember { Handler(Looper.getMainLooper()) }
 
+    LaunchedEffect(screen, connection?.baseUrl) {
+        if (screen == BridgeScreen.CONTROL && connection != null && appsList.isEmpty()) {
+            val c = connection ?: return@LaunchedEffect
+            val list = withContext(Dispatchers.IO) { runCatching { PcClient(c.baseUrl, c.authHash).listApps() }.getOrDefault(emptyList()) }
+            if (list.isNotEmpty()) appsList = list
+        }
+    }
+    LaunchedEffect(connection?.baseUrl) {
+        val conn = connection ?: return@LaunchedEffect
+        while (true) {
+            val incoming = SharedIncoming.drain()
+            if (incoming.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    for (uri in incoming) {
+                        try {
+                            val name = run {
+                                var n: String? = null
+                                try {
+                                    context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                                        if (idx >= 0 && c.moveToFirst()) n = c.getString(idx)
+                                    }
+                                } catch (_: Exception) {}
+                                (n ?: uri.lastPathSegment ?: "shared_${System.currentTimeMillis()}").take(120)
+                            }
+                            val tmp = java.io.File(context.cacheDir, "share_" + System.currentTimeMillis() + "_" + name.replace('/', '_'))
+                            context.contentResolver.openInputStream(uri)?.use { ins -> tmp.outputStream().use { outs -> ins.copyTo(outs) } }
+                            PcClient(conn.baseUrl, conn.authHash).upload(tmp, name, "", { _ -> })
+                            runCatching { tmp.delete() }
+                            BridgeLog.i("Share", "uploaded $name")
+                        } catch (e: Exception) {
+                            BridgeLog.e("Share", "upload failed for $uri", e)
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) { android.widget.Toast.makeText(context, tr(appLang, "Файлы отправлены на ПК", "Files sent to PC"), android.widget.Toast.LENGTH_LONG).show() }
+            }
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+
     fun toast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
@@ -411,44 +511,64 @@ internal fun AndrewBridgeApp() {
         prefs.edit().putString("theme_mode", mode.name).apply()
     }
 
-    fun startThemeTransition(targetDark: Boolean) {
-        if (revealBitmap != null) return
-        val newMode = if (targetDark) ThemeMode.DARK else ThemeMode.LIGHT
+    fun startVisualTransition(applyChange: () -> Unit) {
+        val activeJob = revealJob
+        if (activeJob?.isActive == true) {
+            activeJob.cancel()
+            revealJob = null
+            // don't reverse; fall through and start a fresh transition on top of current frame
+        }
+        if (revealBitmap != null) {
+            revealBitmap?.recycle()
+            revealBitmap = null
+        }
         val window = (context as? Activity)?.window
         if (window == null) {
-            setTheme(newMode)
+            applyChange()
             return
         }
         try {
             val w = window.decorView.width
             val h = window.decorView.height
             if (w <= 0 || h <= 0) {
-                setTheme(newMode)
+                applyChange()
                 return
             }
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             revealMaxRadius = hypot(w.toFloat(), h.toFloat()) * 1.05f
+            val duration = if (motionBlurEnabled) 900 else 650
             PixelCopy.request(window, bmp, { result ->
                 if (result == PixelCopy.SUCCESS) {
                     revealBitmap = bmp
-                    setTheme(newMode)
-                    scope.launch {
+                    applyChange()
+                    revealJob = scope.launch {
                         revealAnim.snapTo(0f)
-                        revealAnim.animateTo(
-                            revealMaxRadius,
-                            tween(durationMillis = 500, easing = FastOutSlowInEasing)
-                        )
-                        revealBitmap?.recycle()
-                        revealBitmap = null
+                        try {
+                            revealAnim.animateTo(
+                                revealMaxRadius,
+                                tween(durationMillis = duration, easing = FastOutSlowInEasing)
+                            )
+                        } finally {
+                            if (revealAnim.value >= revealMaxRadius - 1f) {
+                                revealBitmap?.recycle()
+                                revealBitmap = null
+                            }
+                            revealJob = null
+                        }
                     }
                 } else {
                     bmp.recycle()
-                    setTheme(newMode)
+                    applyChange()
                 }
             }, handler)
         } catch (e: Exception) {
-            setTheme(newMode)
+            applyChange()
         }
+    }
+
+    fun startThemeTransition(targetDark: Boolean) {
+        val newMode = if (targetDark) ThemeMode.DARK else ThemeMode.LIGHT
+        startVisualTransition { setTheme(newMode) }
     }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -480,9 +600,13 @@ internal fun AndrewBridgeApp() {
         }
     }
 
-    fun setClipboardEnabled(value: Boolean) {
-        clipboardEnabled = value
-        prefs.edit().putBoolean("clipboard_sync", value).apply()
+    fun setClipboardSyncMode(mode: ClipboardSyncMode) {
+        clipboardSyncMode = mode
+        prefs.edit()
+            .putString("clipboard_sync_mode", mode.name)
+            .putBoolean("clipboard_sync", mode != ClipboardSyncMode.OFF)
+            .apply()
+        if (mode == ClipboardSyncMode.OFF) pendingPcClipboard = ""
     }
 
     fun setBackgroundEnabled(value: Boolean) {
@@ -560,19 +684,19 @@ internal fun AndrewBridgeApp() {
         prefs.edit().putString("interaction_preset", preset.name).apply()
         when (preset) {
             InteractionPreset.DEFAULT -> {
-                setNotifToPc(true); setNotifFromPc(true); setClipboardEnabled(false)
+                setNotifToPc(true); setNotifFromPc(true); setClipboardSyncMode(ClipboardSyncMode.OFF)
                 setBackgroundEnabled(false); setUpdateWifiOnly(false)
             }
             InteractionPreset.BATTERY -> {
-                setNotifToPc(false); setNotifFromPc(true); setClipboardEnabled(false)
+                setNotifToPc(false); setNotifFromPc(true); setClipboardSyncMode(ClipboardSyncMode.OFF)
                 setBackgroundEnabled(false); setUpdateWifiOnly(true)
             }
             InteractionPreset.FULL -> {
-                setNotifToPc(true); setNotifFromPc(true); setClipboardEnabled(true)
+                setNotifToPc(true); setNotifFromPc(true); setClipboardSyncMode(ClipboardSyncMode.ON)
                 setBackgroundEnabled(true); setUpdateWifiOnly(false)
             }
             InteractionPreset.QUIET -> {
-                setNotifToPc(false); setNotifFromPc(false); setClipboardEnabled(false)
+                setNotifToPc(false); setNotifFromPc(false); setClipboardSyncMode(ClipboardSyncMode.OFF)
                 setBackgroundEnabled(false); setUpdateWifiOnly(false)
             }
         }
@@ -587,17 +711,18 @@ internal fun AndrewBridgeApp() {
             updateState = UpdateUiState(UpdateKind.SKIPPED_WIFI, release = latestRelease)
             return
         }
+        BridgeLog.i("Updates", "checkForUpdates force=$force currentBuild=$currentBuild")
         updateState = UpdateUiState(UpdateKind.CHECKING, release = latestRelease)
         scope.launch(Dispatchers.IO) {
             try {
                 val info = fetchLatestRelease()
                 latestRelease = info
                 prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply()
-                updateState = UpdateUiState(
-                    if (buildNumberOf(info.tagName) > currentBuild) UpdateKind.AVAILABLE else UpdateKind.UP_TO_DATE,
-                    release = info
-                )
+                val kind = if (buildNumberOf(info.tagName) > currentBuild) UpdateKind.AVAILABLE else UpdateKind.UP_TO_DATE
+                BridgeLog.i("Updates", "latest=${info.tagName} kind=$kind")
+                updateState = UpdateUiState(kind, release = info)
             } catch (e: Exception) {
+                BridgeLog.w("Updates", "checkForUpdates failed", e)
                 updateState = UpdateUiState(UpdateKind.ERROR, release = latestRelease, error = e.message ?: e.toString())
             }
         }
@@ -694,6 +819,21 @@ internal fun AndrewBridgeApp() {
         }
     }
 
+    fun refreshClipboardPreviews() {
+        phoneClipboardPreview = readPhoneClipboard(context).orEmpty().take(100)
+        val conn = connection ?: return
+        scope.launch(Dispatchers.IO) {
+            try {
+                val remote = PcClient(conn.baseUrl, conn.authHash).getClipboard()
+                withContext(Dispatchers.Main) {
+                    pcClipboardPreview = remote.text.take(100)
+                }
+            } catch (e: Exception) {
+                BridgeLog.w("Clipboard", "refreshClipboardPreviews failed", e)
+            }
+        }
+    }
+
     fun sendClipboardNow() {
         val conn = connection ?: run {
             toast(tr(appLang, "Сначала подключись к ПК", "Connect to a PC first"))
@@ -702,20 +842,71 @@ internal fun AndrewBridgeApp() {
         scope.launch(Dispatchers.IO) {
             val text = readPhoneClipboard(context)
             if (text.isNullOrBlank()) {
-                withContext(Dispatchers.Main) { toast(tr(appLang, "Буфер телефона пустой или недоступен", "Phone clipboard is empty or unavailable")) }
+                BridgeLog.w("Clipboard", "sendClipboardNow: phone clipboard is empty or unavailable")
+                withContext(Dispatchers.Main) { toast(tr(appLang, "Буфер телефона пустой или недоступен (Android может блокировать чтение вне фокуса)", "Phone clipboard is empty or unavailable (Android may block reading when not focused)")) }
                 return@launch
             }
             try {
                 val applied = PcClient(conn.baseUrl, conn.authHash).setClipboard(text)
+                BridgeLog.i("Clipboard", "sendClipboardNow: sent ${text.length} chars applied=$applied")
                 withContext(Dispatchers.Main) {
                     lastClipText = text
+                    phoneClipboardPreview = text.take(100)
                     prefs.edit().putString("last_clip_text", text).apply()
                     toast(if (applied) tr(appLang, "Буфер отправлен на ПК", "Clipboard sent to PC") else tr(appLang, "Буфер сохранён на сервере, на ПК не применился", "Clipboard saved on the server, but not applied on the PC"))
                 }
             } catch (e: Exception) {
+                BridgeLog.w("Clipboard", "sendClipboardNow failed", e)
                 withContext(Dispatchers.Main) { toast(tr(appLang, "Ошибка: ${e.message}", "Error: ${e.message}")) }
             }
         }
+    }
+
+    fun sendPcClipboardToPhone() {
+        val conn = connection ?: run {
+            toast(tr(appLang, "Сначала подключись к ПК", "Connect to a PC first"))
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                val remote = PcClient(conn.baseUrl, conn.authHash).getClipboard()
+                if (remote.text.isBlank()) {
+                    withContext(Dispatchers.Main) { toast(tr(appLang, "Буфер ПК пустой", "PC clipboard is empty")) }
+                    return@launch
+                }
+                withContext(Dispatchers.Main) {
+                    writePhoneClipboard(context, remote.text)
+                    pcClipboardPreview = remote.text.take(100)
+                    phoneClipboardPreview = remote.text.take(100)
+                    lastClipText = remote.text
+                    prefs.edit().putString("last_clip_text", remote.text).apply()
+                    toast(tr(appLang, "Буфер ПК скопирован на телефон", "PC clipboard copied to phone"))
+                }
+            } catch (e: Exception) {
+                BridgeLog.w("Clipboard", "sendPcClipboardToPhone failed", e)
+                withContext(Dispatchers.Main) { toast(tr(appLang, "Ошибка: ${e.message}", "Error: ${e.message}")) }
+            }
+        }
+    }
+
+    fun applyPendingPcClipboard() {
+        val text = pendingPcClipboard
+        if (text.isBlank()) return
+        writePhoneClipboard(context, text)
+        phoneClipboardPreview = text.take(100)
+        lastClipText = text
+        pendingPcClipboard = ""
+        prefs.edit().putString("last_clip_text", text).putString("pending_pc_clipboard", "").apply()
+        val nm = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        nm?.cancel(CLIPBOARD_ASK_NOTIFICATION_ID)
+        toast(tr(appLang, "Буфер с ПК применён", "PC clipboard applied"))
+    }
+
+    fun dismissPendingPcClipboard() {
+        pendingPcClipboard = ""
+        prefs.edit().putString("pending_pc_clipboard", "").apply()
+        val nm = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        nm?.cancel(CLIPBOARD_ASK_NOTIFICATION_ID)
     }
 
     fun loadApks() {
@@ -768,6 +959,7 @@ internal fun AndrewBridgeApp() {
 
     fun connectTo(raw: String, authHashOverride: String? = null, expectedNick: String? = null, silent: Boolean = false) {
         val base = normalizeBaseUrl(raw)
+        BridgeLog.i("Connect", "connectTo raw=$raw base=$base silent=$silent expectedNick=${expectedNick ?: ""} hasAuthOverride=${!authHashOverride.isNullOrBlank()}")
         if (base.isBlank()) {
             if (!silent) toast(tr(appLang, "Введи адрес ПК", "Enter the PC address"))
             return
@@ -2231,8 +2423,11 @@ internal fun AndrewBridgeApp() {
             try {
                 withContext(Dispatchers.IO) {
                     val client = PcClient(conn.baseUrl, conn.authHash)
+                    // If clipboard sync is on, use clipboard long-poll as the loop tick and poll outbox without wait.
+                    // If only notifications are on, long-poll outbox. This avoids two sequential 25s waits.
+                    val outboxWait = if (notifFromPc && !clipboardEnabled) foregroundPollSec.toInt().coerceIn(1, 25) else 0
                     if (notifFromPc) {
-                        val messages = client.fetchOutbox(lastOutboxId, waitSec = foregroundPollSec.toInt().coerceIn(1, 25))
+                        val messages = client.fetchOutbox(lastOutboxId, waitSec = outboxWait)
                         for (message in messages) {
                             showLocalNotification(context, message.title, message.text)
                             lastOutboxId = message.id
@@ -2240,28 +2435,40 @@ internal fun AndrewBridgeApp() {
                         }
                     }
                     if (clipboardEnabled) {
-                        val phoneText = readPhoneClipboard(context)?.takeIf { it.isNotBlank() }
-                        if (phoneText != null && phoneText != lastClipText) {
-                            client.setClipboard(phoneText)
-                            lastClipText = phoneText
-                            prefs.edit().putString("last_clip_text", phoneText).apply()
-                        }
                         val remote = client.clipboardWait(lastClipVersion, timeoutSec = foregroundPollSec.toInt().coerceIn(1, 25))
                         lastClipVersion = remote.version
                         prefs.edit().putLong("last_clip_version", remote.version).apply()
+                        if (remote.text.isNotBlank()) {
+                            pcClipboardPreview = remote.text.take(100)
+                        }
                         if (remote.changed && remote.text.isNotBlank()) {
                             val localNow = readPhoneClipboard(context)
-                            if (remote.text != localNow) {
-                                writePhoneClipboard(context, remote.text)
-                                lastClipText = remote.text
-                                prefs.edit().putString("last_clip_text", remote.text).apply()
-                                lastClipboardNote = tr(appLang, "С ПК пришло: ${remote.text.take(90)}", "From PC: ${remote.text.take(90)}")
+                            when (clipboardSyncMode) {
+                                ClipboardSyncMode.ON -> {
+                                    if (remote.text != localNow) {
+                                        writePhoneClipboard(context, remote.text)
+                                        lastClipText = remote.text
+                                        prefs.edit().putString("last_clip_text", remote.text).apply()
+                                        phoneClipboardPreview = remote.text.take(100)
+                                        lastClipboardNote = tr(appLang, "С ПК пришло: ${remote.text.take(90)}", "From PC: ${remote.text.take(90)}")
+                                        BridgeLog.i("Clipboard", "pc->phone applied ${remote.text.length} chars")
+                                    }
+                                }
+                                ClipboardSyncMode.ASK -> {
+                                    if (remote.text != localNow && remote.text != pendingPcClipboard) {
+                                        pendingPcClipboard = remote.text
+                                        prefs.edit().putString("pending_pc_clipboard", remote.text).apply()
+                                        BridgeLog.i("Clipboard", "pc->phone pending ask ${remote.text.length} chars")
+                                        showClipboardAskNotification(context, remote.text)
+                                    }
+                                }
+                                ClipboardSyncMode.OFF -> {}
                             }
                         }
                     }
                 }
             } catch (e: Exception) {
-                // transient network errors are ignored; next loop retries
+                BridgeLog.w("SyncLoop", "poll iteration failed", e)
             }
             if (!notifFromPc && !clipboardEnabled) {
                 delay((foregroundPollSec * 1000).toLong().coerceAtLeast(250L))
@@ -2292,6 +2499,30 @@ internal fun AndrewBridgeApp() {
             manager?.addPrimaryClipChangedListener(listener)
             onDispose { manager?.removePrimaryClipChangedListener(listener) }
         }
+    }
+
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, clipboardEnabled, connection?.baseUrl) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && clipboardEnabled) {
+                val conn = connection ?: return@LifecycleEventObserver
+                val text = readPhoneClipboard(context)?.takeIf { it.isNotBlank() } ?: return@LifecycleEventObserver
+                if (text != lastClipText) {
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            val applied = PcClient(conn.baseUrl, conn.authHash).setClipboard(text)
+                            lastClipText = text
+                            prefs.edit().putString("last_clip_text", text).apply()
+                            BridgeLog.i("Clipboard", "resume sync sent ${text.length} chars applied=$applied")
+                        } catch (e: Exception) {
+                            BridgeLog.w("Clipboard", "resume sync failed", e)
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(gamepadFullscreen, connection?.baseUrl) {
@@ -2379,12 +2610,13 @@ internal fun AndrewBridgeApp() {
         }
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = !gamepadFullscreen,
+        gesturesEnabled = !gamepadFullscreen && connection != null,
         drawerContent = {
             ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -2396,7 +2628,7 @@ internal fun AndrewBridgeApp() {
                     )
                     for (section in menuOrder) {
                         if (section in menuHidden) continue
-                        val needsConnection = section != BridgeScreen.HOME && section != BridgeScreen.SETTINGS
+                        val needsConnection = section != BridgeScreen.HOME && section != BridgeScreen.SETTINGS && section != BridgeScreen.CLIPBOARD
                         if (needsConnection && connection == null) continue
                         NavigationDrawerItem(
                             selected = screen == section,
@@ -2406,6 +2638,7 @@ internal fun AndrewBridgeApp() {
                                 } else {
                                     screen = section
                                     if (section == BridgeScreen.SETTINGS) refreshPermissions()
+                                    if (section == BridgeScreen.CLIPBOARD) refreshClipboardPreviews()
                                     scope.launch { drawerState.close() }
                                 }
                             },
@@ -2500,8 +2733,10 @@ internal fun AndrewBridgeApp() {
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Filled.Menu, contentDescription = tr(appLang, "Меню", "Menu"), tint = Color.White)
+                        if (connection != null) {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(Icons.Filled.Menu, contentDescription = tr(appLang, "Меню", "Menu"), tint = Color.White)
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -2510,7 +2745,8 @@ internal fun AndrewBridgeApp() {
                     ),
                     actions = {
                         LanguageMiniButton(appLang) {
-                            setLangPref(if (appLang == AppLang.RU) "en" else "ru")
+                            val nextLang = if (appLang == AppLang.RU) "en" else "ru"
+                            startVisualTransition { setLangPref(nextLang) }
                         }
                         IconButton(
                             onClick = { startThemeTransition(!dark) },
@@ -2803,12 +3039,9 @@ internal fun AndrewBridgeApp() {
                         onRefreshPermissions = { refreshPermissions() },
                         notifPermGranted = notifPermGranted,
                         onRequestNotifPermission = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                        clipboardEnabled = clipboardEnabled,
-                        onClipboardEnabled = { setClipboardEnabled(it) },
-                        clipboardNote = lastClipboardNote,
                         onTestNotifyToPc = { testNotifyToPc() },
                         onTestNotifyToPhone = { testNotifyToPhone() },
-                        onSendClipboardNow = { sendClipboardNow() },
+                        onOpenClipboardSection = { screen = BridgeScreen.CLIPBOARD; refreshClipboardPreviews() },
                         backgroundEnabled = backgroundEnabled,
                         onBackgroundEnabled = { setBackgroundEnabled(it) },
                         boundName = savedName,
@@ -2836,7 +3069,11 @@ internal fun AndrewBridgeApp() {
                             showSettingsPanel = false
                             showUpdatesPanel = true
                             if (updateCheckEnabled && latestRelease == null) checkForUpdates(false)
-                        }
+                        },
+                        debugLoggingEnabled = debugLoggingEnabled,
+                        onDebugLoggingEnabled = { setDebugLoggingEnabled(it) },
+                        motionBlurEnabled = motionBlurEnabled,
+                        onMotionBlurEnabled = { setMotionBlurEnabled(it) }
                     )
                     } // end of settings panel
                 }
@@ -2872,263 +3109,34 @@ internal fun AndrewBridgeApp() {
                     ) { targetScreen ->
                     when (targetScreen) {
                         BridgeScreen.HOME -> {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                item {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                                            .background(Brush.horizontalGradient(listOf(Color(0xFF083344), Color(0xFF0E7490), Color(0xFF0F766E))))
-                                    ) {
-                                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("Andrew's Bridge", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                                            Text("By andrew1284prod", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f))
-                                            Spacer(Modifier.height(6.dp))
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF7CFC9A)))
-                                            Text(conn.info.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                            }
-                                            Text(conn.baseUrl, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                }
-                                item {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                        HomeStatCard(Modifier.weight(1f), conn.info.apkCount.toString(), tr(appLang, "APK", "APKs"))
-                                        HomeStatCard(Modifier.weight(1f), (conn.info.shareCount + conn.info.inboxCount).toString(), tr(appLang, "Файлов", "Files"))
-                                        HomeStatCard(Modifier.weight(1f), formatSize(conn.info.diskFree, appLang), tr(appLang, "Диск", "Disk"))
-                                    }
-                                }
-                                item {
-                                    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            SwitchRow(
-                                                title = tr(appLang, "Автоподключение к этому ПК", "Autoconnect to this PC"),
-                                                subtitle = tr(appLang, "Телефон сам зайдёт на ${conn.info.nick.ifBlank { conn.info.name }}, когда увидит его в сети, даже если сменился IP. Для других ПК — свой тумблер.", "The phone will sign in to ${conn.info.nick.ifBlank { conn.info.name }} by itself when it sees it on the network, even if the IP changed. Each PC has its own toggle."),
-                                                checked = pcAutoconnect,
-                                                onCheckedChange = { setPcAutoconnectForCurrent(it) }
-                                            )
-                                            OutlinedButton(
-                                                onClick = { disconnectCurrentPc() },
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Text(
-                                                    tr(appLang, "Отключиться от этого ПК", "Disconnect from this PC"),
-                                                    color = MaterialTheme.colorScheme.error,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                item {
-                                    Surface(
-                                        shape = RoundedCornerShape(24.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        tonalElevation = 1.dp,
-                                        modifier = Modifier.fillMaxWidth().clickable { screen = BridgeScreen.UPDATES }
-                                    ) {
-                                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                Modifier.size(44.dp).clip(CircleShape)
-                                                    .background(if (dark) MaterialTheme.colorScheme.primaryContainer else Color.White)
-                                                    .then(if (dark) Modifier else Modifier.border(1.dp, Color(0xFFE2E8F0), CircleShape)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                SectionIcon(BridgeScreen.UPDATES, Modifier.size(22.dp), tint = if (dark) Color.Unspecified else Color(0xFF0E7490))
-                                            }
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(sectionLabel(BridgeScreen.UPDATES, appLang), fontWeight = FontWeight.SemiBold)
-                                                Text(
-                                                    when {
-                                                        !updateCheckEnabled -> tr(appLang, "Проверка обновлений отключена", "Update checks are off")
-                                                        updateAvailable -> tr(appLang, "Доступна версия ${latestRelease?.tagName ?: ""} — нажми, чтобы обновить", "Version ${latestRelease?.tagName ?: ""} is available — tap to update")
-                                                        latestRelease != null -> tr(appLang, "Установлена самая новая версия (${latestRelease?.tagName ?: ""})", "You're on the latest version (${latestRelease?.tagName ?: ""})")
-                                                        updateState.kind == UpdateKind.ERROR -> tr(appLang, "Не удалось проверить обновления", "Could not check for updates")
-                                                        updateState.kind == UpdateKind.SKIPPED_WIFI -> tr(appLang, "Автопроверка пропущена (только Wi-Fi)", "Auto-check skipped (Wi-Fi only)")
-                                                        else -> tr(appLang, "Проверяем релизы на GitHub…", "Checking GitHub releases…")
-                                                    },
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            if (showUpdateBadge && updateAvailable) {
-                                                UpdateBadge()
-                                                Spacer(Modifier.width(8.dp))
-                                            }
-                                            Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                                item {
-                                    Text(tr(appLang, "Быстрый доступ", "Quick access"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                }
-                                val quickSections = listOf(BridgeScreen.FILES, BridgeScreen.CONTROL, BridgeScreen.NOTES, BridgeScreen.MONITOR).filter { it !in menuHidden }
-                                items(quickSections.chunked(2)) { rowSections ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                        for (section in rowSections) {
-                                            Surface(
-                                            shape = RoundedCornerShape(24.dp),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            tonalElevation = 1.dp,
-                                            modifier = Modifier.weight(1f).clickable { screen = section }
-                                            ) {
-                                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    Box(
-                                                        Modifier.size(44.dp).clip(CircleShape)
-                                                            .background(if (dark) MaterialTheme.colorScheme.primaryContainer else Color.White)
-                                                            .then(if (dark) Modifier else Modifier.border(1.dp, Color(0xFFE2E8F0), CircleShape)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        SectionIcon(section, Modifier.size(22.dp), tint = if (dark) Color.Unspecified else Color(0xFF0E7490))
-                                                    }
-                                                    Text(sectionLabel(section, appLang), fontWeight = FontWeight.SemiBold)
-                                            }
-                                            }
-                                        }
-                                        if (rowSections.size == 1) Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                                if (DEV_MENU_SECTIONS.any { it in menuHidden }) {
-                                    item {
-                                        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                    tr(appLang, "Разделы для разработчиков скрыты — включи их в Настройки → Разделы меню.", "Developer sections are hidden — enable them in Settings → Drawer sections."),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.weight(1f)
-                                            )
-                                            TextButton(onClick = { screen = BridgeScreen.SETTINGS }) { Text(tr(appLang, "Настройки", "Settings")) }
-                                            }
-                                        }
-                                    }
-                                }
-                                item {
-                                    Text(
-                                        "Andrew's Bridge · By andrew1284prod",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
+                            HomeScreen(
+                                conn = conn,
+                                appLang = appLang,
+                                dark = dark,
+                                pcAutoconnect = pcAutoconnect,
+                                onPcAutoconnectChange = { setPcAutoconnectForCurrent(it) },
+                                onDisconnect = { disconnectCurrentPc() },
+                                onNavigate = { screen = it },
+                                updateCheckEnabled = updateCheckEnabled,
+                                updateAvailable = updateAvailable,
+                                latestRelease = latestRelease,
+                                updateState = updateState,
+                                showUpdateBadge = showUpdateBadge,
+                                menuHidden = menuHidden
+                            )
                         }
                         BridgeScreen.APKS -> {
-                            val filtered = if (apkSearch.isBlank()) apks else apks.filter {
-                                it.name.contains(apkSearch, ignoreCase = true)
-                            }
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                item {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedTextField(
-                                            value = apkSearch,
-                                            onValueChange = { apkSearch = it },
-                                            label = { Text(tr(appLang, "Поиск APK", "Search APKs")) },
-                                            modifier = Modifier.weight(1f),
-                                            singleLine = true
-                                        )
-                                        IconButton(onClick = { loadApks() }) {
-                                            Icon(Icons.Filled.Refresh, contentDescription = tr(appLang, "Обновить", "Update"), tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                    }
-                                }
-                                if (filtered.isEmpty()) {
-                                    item {
-                                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(tr(appLang, "APK пока не видно", "No APKs visible yet"), fontWeight = FontWeight.SemiBold)
-                                                Text(tr(appLang, "Положи .apk файлы в папку на ПК:\n${conn.info.apkDir}\nи нажми кнопку обновления рядом с поиском.", "Put .apk files into the folder on the PC:\n${conn.info.apkDir}\nand tap the refresh button next to search."), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                                            }
-                                        }
-                                    }
-                                }
-                                items(filtered, key = { it.path }) { item ->
-                                    val installedVc = remember(item.path, item.packageName, apkInstalledTick) {
-                                        installedVersionCode(context, item.packageName)
-                                    }
-                                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(painterResource(R.drawable.ic_inventory), contentDescription = null, modifier = Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
-                                                Spacer(Modifier.size(12.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(item.name, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                                    Text(
-                                                        when {
-                                                            item.versionName.isNotBlank() -> tr(appLang, "Версия ${item.versionName} (build ${item.versionCode})", "Version ${item.versionName} (build ${item.versionCode})")
-                                                            item.versionCode > 0L -> "Build ${item.versionCode}"
-                                                            else -> tr(appLang, "Версия не прочитана (перезапусти сервер)", "Version unreadable (restart the server)")
-                                                        },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                    Text(
-                                                        "${formatSize(item.size, appLang)} • ${formatDate(item.modified)}" +
-                                                            when {
-                                                                installedVc == null -> tr(appLang, " • не установлено", " • not installed")
-                                                                item.versionCode > installedVc -> tr(appLang, " • на телефоне build $installedVc, доступно обновление", " • phone has build $installedVc, update available")
-                                                                installedVc > item.versionCode && item.versionCode > 0L -> tr(appLang, " • на телефоне новее (build $installedVc)", " • phone is newer (build $installedVc)")
-                                                                else -> tr(appLang, " • уже установлена эта версия", " • this version is already installed")
-                                                            },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
-                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                when {
-                                                    installedVc == null -> {
-                                                        Button(
-                                                            onClick = { downloadAndInstall(item) },
-                                                            enabled = busyMessage == null,
-                                                            modifier = Modifier.weight(1f).height(48.dp),
-                                                            shape = RoundedCornerShape(14.dp)
-                                                        ) {
-                                                            Text(tr(appLang, "Установить", "Install"))
-                                                        }
-                                                    }
-                                                    item.versionCode > installedVc -> {
-                                                        Button(
-                                                            onClick = { downloadAndInstall(item) },
-                                                            enabled = busyMessage == null,
-                                                            modifier = Modifier.weight(1f).height(48.dp),
-                                                            shape = RoundedCornerShape(14.dp)
-                                                        ) {
-                                                            Text(tr(appLang, "Обновить", "Update"))
-                                                        }
-                                                        OutlinedButton(
-                                                            onClick = { uninstallPackage(context, item.packageName) },
-                                                            modifier = Modifier.height(48.dp),
-                                                            shape = RoundedCornerShape(14.dp)
-                                                        ) {
-                                                            Text(tr(appLang, "Удалить", "Delete"), color = MaterialTheme.colorScheme.error)
-                                                        }
-                                                    }
-                                                    else -> {
-                                                        OutlinedButton(
-                                                            onClick = { uninstallPackage(context, item.packageName) },
-                                                            modifier = Modifier.weight(1f).height(48.dp),
-                                                            shape = RoundedCornerShape(14.dp)
-                                                        ) {
-                                                            Text(tr(appLang, "Удалить", "Delete"), color = MaterialTheme.colorScheme.error)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            ApksScreen(
+                                conn = conn,
+                                appLang = appLang,
+                                apks = apks,
+                                apkSearch = apkSearch,
+                                onApkSearchChange = { apkSearch = it },
+                                apkInstalledTick = apkInstalledTick,
+                                busyMessage = busyMessage,
+                                onRefresh = { loadApks() },
+                                onDownloadAndInstall = { downloadAndInstall(it) }
+                            )
                         }
                         BridgeScreen.FILES -> {
                             BackHandler(enabled = viewerFile != null) {
@@ -3962,6 +3970,93 @@ internal fun AndrewBridgeApp() {
                                     Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
                                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(tr(appLang, "Быстрые действия", "Quick actions"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                                TextButton(onClick = { quickActionsHidden = !quickActionsHidden; prefs.edit().putBoolean("quick_actions_hidden", quickActionsHidden).apply() }) {
+                                                    Text(if (quickActionsHidden) tr(appLang, "Показать", "Show") else tr(appLang, "Скрыть шорткаты", "Hide shortcuts"))
+                                                }
+                                            }
+                                            if (!quickActionsHidden) {
+                                                if (quickActions.isEmpty()) {
+                                                    Text(tr(appLang, "Нет быстрых действий.", "No quick actions yet."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                } else {
+                                                    quickActions.forEach { qa ->
+                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                            Button(onClick = {
+                                                                scope.launch {
+                                                                    val c = connection ?: return@launch
+                                                                    withContext(Dispatchers.IO) {
+                                                                        runCatching {
+                                                                            when (qa.type) {
+                                                                                "app" -> PcClient(c.baseUrl, c.authHash).launchApp(qa.value)
+                                                                                "command" -> PcClient(c.baseUrl, c.authHash).execCommand(qa.value)
+                                                                                "keys" -> {
+                                                                                    val parts = qa.value.split("+").map { it.trim() }.filter { it.isNotBlank() }
+                                                                                    if (parts.isNotEmpty()) {
+                                                                                        val main = parts.last()
+                                                                                        val mods = parts.dropLast(1)
+                                                                                        PcClient(c.baseUrl, c.authHash).sendKey(main, mods, "press")
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                                                                Text(qa.title, maxLines = 1)
+                                                            }
+                                                            OutlinedButton(onClick = {
+                                                                val next = quickActions.filterNot { it.id == qa.id }
+                                                                quickActions = next
+                                                                saveQuickActions(next)
+                                                            }, shape = RoundedCornerShape(12.dp)) { Text("X") }
+                                                        }
+                                                    }
+                                                }
+                                                OutlinedButton(onClick = { showAddQuickAction = true }, shape = RoundedCornerShape(12.dp)) {
+                                                    Text(tr(appLang, "Добавить действие", "Add action"))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                item {
+                                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text(tr(appLang, "Приложения и экран", "Apps and screen"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(onClick = {
+                                                    scope.launch {
+                                                        val c = connection ?: return@launch
+                                                        val list = withContext(Dispatchers.IO) { runCatching { PcClient(c.baseUrl, c.authHash).listApps() }.getOrDefault(emptyList()) }
+                                                        appsList = list
+                                                        if (list.isEmpty()) toast(tr(appLang, "Список приложений пуст/недоступен", "App list empty/unavailable"))
+                                                    }
+                                                }, shape = RoundedCornerShape(12.dp)) { Text(tr(appLang, "Обновить", "Refresh")) }
+                                                Button(onClick = { screen = BridgeScreen.SCREEN }, shape = RoundedCornerShape(12.dp)) { Text("Remote-Screen") }
+                                            }
+                                            Text(tr(appLang, "Топ-10 часто используемых приложений на ПК за день", "Top 10 most used PC apps today"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (appsList.isNotEmpty()) {
+                                                appsList.take(10).forEach { appItem ->
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        Text(appItem.name, modifier = Modifier.weight(1f), maxLines = 1)
+                                                        OutlinedButton(onClick = {
+                                                            scope.launch {
+                                                                val c = connection ?: return@launch
+                                                                withContext(Dispatchers.IO) { runCatching { PcClient(c.baseUrl, c.authHash).launchApp(appItem.id) } }
+                                                            }
+                                                        }, shape = RoundedCornerShape(12.dp)) { Text(tr(appLang, "Открыть", "Open")) }
+                                                    }
+                                                }
+                                            } else {
+                                                Text(tr(appLang, "Нажми «Обновить список», чтобы выбрать приложение.", "Tap Refresh list to load apps."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                                item {
+                                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(tr(appLang, "Медиа", "Media"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                                 IconButton(onClick = { loadMediaState() }) {
                                                     Icon(Icons.Filled.Refresh, contentDescription = tr(appLang, "Обновить состояние", "Refresh state"), tint = MaterialTheme.colorScheme.primary)
@@ -4210,6 +4305,67 @@ internal fun AndrewBridgeApp() {
                                     }
                                 )
                             }
+                            }
+                            if (showAddQuickAction) {
+                                LaunchedEffect(showAddQuickAction, newQaType) {
+                                    if (showAddQuickAction && newQaType == "app" && allAppsForPicker.isEmpty()) {
+                                        val c = connection ?: return@LaunchedEffect
+                                        val list = withContext(Dispatchers.IO) { runCatching { PcClient(c.baseUrl, c.authHash).listApps(all = true) }.getOrDefault(emptyList()) }
+                                        if (list.isNotEmpty()) allAppsForPicker = list
+                                    }
+                                }
+                                AlertDialog(
+                                    onDismissRequest = { showAddQuickAction = false },
+                                    title = { Text(tr(appLang, "Новое быстрое действие", "New quick action")) },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(value = newQaTitle, onValueChange = { newQaTitle = it }, label = { Text(tr(appLang, "Название", "Title")) }, singleLine = true)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                FilterChip(selected = newQaType == "app", onClick = { newQaType = "app" }, label = { Text(tr(appLang, "Приложение", "App")) })
+                                                FilterChip(selected = newQaType == "keys", onClick = { newQaType = "keys" }, label = { Text(tr(appLang, "Клавиши", "Keys")) })
+                                                FilterChip(selected = newQaType == "command", onClick = { newQaType = "command" }, label = { Text(tr(appLang, "Команда", "Command")) })
+                                            }
+                                            if (newQaType == "app") {
+                                                Text(tr(appLang, "Выбери приложение из списка ПК:", "Pick an app from PC list:"), style = MaterialTheme.typography.bodySmall)
+                                                if (allAppsForPicker.isEmpty()) {
+                                                    Text(tr(appLang, "Список пуст — обнови/подожди подключение.", "List empty — refresh/wait for connection."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                } else {
+                                                    Column(modifier = Modifier.height(220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        allAppsForPicker.forEach { appItem ->
+                                                            val selected = newQaValue == appItem.id
+                                                            FilterChip(
+                                                                selected = selected,
+                                                                onClick = {
+                                                                    newQaValue = appItem.id
+                                                                    newQaAppName = appItem.name
+                                                                    if (newQaTitle.isBlank()) newQaTitle = appItem.name
+                                                                },
+                                                                label = { Text(appItem.name, maxLines = 1) }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            } else if (newQaType == "keys") {
+                                                OutlinedTextField(value = newQaValue, onValueChange = { newQaValue = it }, label = { Text(tr(appLang, "Комбо, напр. ctrl+alt+t", "Combo, e.g. ctrl+alt+t")) }, singleLine = true)
+                                            } else {
+                                                OutlinedTextField(value = newQaValue, onValueChange = { newQaValue = it }, label = { Text(tr(appLang, "Команда терминала", "Terminal command")) })
+                                            }
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            val value = newQaValue.trim()
+                                            val title = newQaTitle.trim().ifBlank { if (newQaType == "app") newQaAppName.trim().ifBlank { value.take(30) } else value.take(30) }
+                                            if (title.isNotBlank() && value.isNotBlank()) {
+                                                val next = quickActions + QuickAction(title = title, type = newQaType, value = value, appName = if (newQaType == "app") newQaAppName else "")
+                                                quickActions = next
+                                                saveQuickActions(next)
+                                            }
+                                            newQaTitle = ""; newQaValue = ""; newQaType = "app"; newQaAppName = ""; showAddQuickAction = false
+                                        }) { Text(tr(appLang, "Сохранить", "Save")) }
+                                    },
+                                    dismissButton = { TextButton(onClick = { showAddQuickAction = false }) { Text(tr(appLang, "Отмена", "Cancel")) } }
+                                )
                             }
                             if (showSavePresetDialog) {
                                 AlertDialog(
@@ -4723,392 +4879,75 @@ internal fun AndrewBridgeApp() {
                             }
                         }
                         BridgeScreen.TERMINAL -> {
-                            if (conn.isWindows) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize().padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(tr(appLang, "Терминал", "Terminal"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        tr(appLang, "Недоступно, эксклюзив для Linux.", "Unavailable, Linux exclusive."),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        tr(appLang, "Windows-сервер не поддерживает PTY-сессии терминала. Остальные функции — файлы, заметки, медиа, мониторинг и геймпад — работают как обычно.", "The Windows server does not support terminal PTY sessions. Everything else — files, notes, media, monitoring and gamepad — works as usual."),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            } else {
-                            val terminalScrollState = rememberScrollState()
-                            LaunchedEffect(terminalOutput) {
-                                terminalScrollState.animateScrollTo(terminalScrollState.maxValue)
-                            }
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                item {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(tr(appLang, "Терминал на ПК", "Terminal on PC"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            conn.baseUrl,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                    }
-                                }
-                                item {
-                                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Button(
-                                                    onClick = { createTerminalSession() },
-                                                    enabled = busyMessage == null,
-                                                    modifier = Modifier.weight(1f).height(52.dp),
-                                                    shape = RoundedCornerShape(16.dp)
-                                                ) {
-                                                    Icon(Icons.Filled.Add, contentDescription = null)
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text(tr(appLang, "Новая сессия", "New session"), fontWeight = FontWeight.Bold)
-                                                }
-                                                if (selectedTerminalId != null) {
-                                                    OutlinedButton(
-                                                        onClick = { closeSelectedTerminal() },
-                                                        modifier = Modifier.height(52.dp),
-                                                        shape = RoundedCornerShape(16.dp)
-                                                    ) {
-                                                        Text(tr(appLang, "Закрыть", "Close"), color = MaterialTheme.colorScheme.error)
-                                                    }
-                                                }
-                                            }
-                                            if (terminalSessions.isEmpty()) {
-                                                Text(
-                                                    tr(appLang, "Сессий пока нет. Создай первую — shell запустится прямо на ПК.", "No sessions yet. Create the first one — a shell will start right on the PC."),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            } else {
-                                                Row(
-                                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    terminalSessions.forEach { session ->
-                                                        val label = "${session.shell.substringAfterLast('/')} #${session.pid}" + if (session.alive) "" else tr(appLang, " (завершена)", " (ended)")
-                                                        if (session.id == selectedTerminalId) {
-                                                            Button(
-                                                                onClick = { selectTerminalSession(session.id) },
-                                                                shape = RoundedCornerShape(50)
-                                                            ) {
-                                                                Text(label, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                                                            }
-                                                        } else {
-                                                            OutlinedButton(
-                                                                onClick = { selectTerminalSession(session.id) },
-                                                                shape = RoundedCornerShape(50)
-                                                            ) {
-                                                                Text(label, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .heightIn(max = 380.dp)
-                                                        .verticalScroll(terminalScrollState)
-                                                        .padding(12.dp)
-                                                ) {
-                                                    SelectionContainer {
-                                                        Text(
-                                                            terminalOutput.ifBlank { tr(appLang, "Вывод появится здесь после первой команды.", "Output will appear here after the first command.") },
-                                                            fontFamily = FontFamily.Monospace,
-                                                            style = MaterialTheme.typography.bodySmall
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                OutlinedTextField(
-                                                    value = terminalInput,
-                                                    onValueChange = { terminalInput = it },
-                                                    label = { Text(tr(appLang, "Команда", "Command")) },
-                                                    placeholder = { Text("ls -la ~/.local/share/andrew-bridge/andrewsbridgedata") },
-                                                    modifier = Modifier.weight(1f),
-                                                    maxLines = 3,
-                                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
-                                                )
-                                                Button(
-                                                    onClick = {
-                                                        sendTerminalData(terminalInput + '\r')
-                                                        terminalInput = ""
-                                                    },
-                                                    enabled = busyMessage == null && selectedTerminalId != null && terminalInput.isNotBlank(),
-                                                    modifier = Modifier.height(52.dp),
-                                                    shape = RoundedCornerShape(16.dp)
-                                                ) {
-                                                    Text(tr(appLang, "Ввод", "Send"), fontWeight = FontWeight.Bold)
-                                                }
-                                            }
-                                            Row(
-                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                OutlinedButton(
-                                                    onClick = { sendTerminalData(3.toChar().toString()) },
-                                                    enabled = selectedTerminalId != null,
-                                                    shape = RoundedCornerShape(50)
-                                                ) { Text("Ctrl+C", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
-                                                OutlinedButton(
-                                                    onClick = { sendTerminalData(12.toChar().toString()) },
-                                                    enabled = selectedTerminalId != null,
-                                                    shape = RoundedCornerShape(50)
-                                                ) { Text("Ctrl+L", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
-                                                OutlinedButton(
-                                                    onClick = { sendTerminalData("\t") },
-                                                    enabled = selectedTerminalId != null,
-                                                    shape = RoundedCornerShape(50)
-                                                ) { Text("Tab", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
-                                                OutlinedButton(
-                                                    onClick = { sendTerminalData(27.toChar().toString() + "[A") },
-                                                    enabled = selectedTerminalId != null,
-                                                    shape = RoundedCornerShape(50)
-                                                ) { Text(tr(appLang, "Вверх", "Up"), style = MaterialTheme.typography.bodySmall) }
-                                                OutlinedButton(
-                                                    onClick = { sendTerminalData(27.toChar().toString() + "[B") },
-                                                    enabled = selectedTerminalId != null,
-                                                    shape = RoundedCornerShape(50)
-                                                ) { Text(tr(appLang, "Вниз", "Down"), style = MaterialTheme.typography.bodySmall) }
-                                                OutlinedButton(
-                                                    onClick = { sendTerminalData(27.toChar().toString() + "[D") },
-                                                    enabled = selectedTerminalId != null,
-                                                    shape = RoundedCornerShape(50)
-                                                ) { Text(tr(appLang, "Влево", "Left"), style = MaterialTheme.typography.bodySmall) }
-                                                OutlinedButton(
-                                                    onClick = { sendTerminalData(27.toChar().toString() + "[C") },
-                                                    enabled = selectedTerminalId != null,
-                                                    shape = RoundedCornerShape(50)
-                                                ) { Text(tr(appLang, "Вправо", "Right"), style = MaterialTheme.typography.bodySmall) }
-                                                OutlinedButton(
-                                                    onClick = { terminalOutput = "" },
-                                                    shape = RoundedCornerShape(50)
-                                                ) { Text(tr(appLang, "Очистить вид", "Clear view"), style = MaterialTheme.typography.bodySmall) }
-                                            }
-                                            Text(
-                                                tr(appLang, "Настоящий PTY на ПК: сессия живёт на сервере, уход с экрана её не убивает. Сервер без авторизации — только своя сеть!", "A real PTY on the PC: the session lives on the server, leaving the screen does not kill it. Server without auth — your own network only!"),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            }
+                            TerminalScreen(
+                                conn = conn,
+                                appLang = appLang,
+                                busyMessage = busyMessage,
+                                terminalSessions = terminalSessions,
+                                selectedTerminalId = selectedTerminalId,
+                                terminalOutput = terminalOutput,
+                                terminalInput = terminalInput,
+                                onTerminalInputChange = { terminalInput = it },
+                                onTerminalOutputClear = { terminalOutput = "" },
+                                onCreateSession = { createTerminalSession() },
+                                onCloseSession = { closeSelectedTerminal() },
+                                onSelectSession = { selectTerminalSession(it) },
+                                onSendData = { sendTerminalData(it) }
+                            )
                         }
                         BridgeScreen.MONITOR -> {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                item {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(tr(appLang, "Мониторинг ПК", "PC monitoring"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            conn.baseUrl,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                    }
-                                }
-                                if (monitorData.uptimeSec == 0L && monitorData.processCount == 0) {
-                                    item {
-                                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                                                Text(tr(appLang, "Загружаем данные с ПК…", "Loading data from PC…"), style = MaterialTheme.typography.bodyMedium)
-                                            }
-                                        }
-                                    }
-                                }
-                                item {
-                                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(tr(appLang, "Процессор", "CPU"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                                Text(
-                                                    "${monitorData.cpuPercent}%".trimEnd('.','0').trimEnd('.'),
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            if (cpuHistory.size >= 2) {
-                                                Sparkline(cpuHistory.toList(), MaterialTheme.colorScheme.primary)
-                                            }
-                                            LinearProgressIndicator(
-                                                progress = { (monitorData.cpuPercent / 100f).coerceIn(0f, 1f) },
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                            Text(
-                                                tr(appLang, "Load average: ${monitorData.load1} / ${monitorData.load5} / ${monitorData.load15} • процессов: ${monitorData.processCount} • аптайм: ${formatUptime(monitorData.uptimeSec, appLang)}", "Load average: ${monitorData.load1} / ${monitorData.load5} / ${monitorData.load15} • processes: ${monitorData.processCount} • uptime: ${formatUptime(monitorData.uptimeSec, appLang)}"),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                                item {
-                                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(tr(appLang, "Память", "Memory"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                                Text(
-                                                    "${monitorData.memPercent}%",
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            if (memHistory.size >= 2) {
-                                                Sparkline(memHistory.toList(), MaterialTheme.colorScheme.secondary)
-                                            }
-                                            LinearProgressIndicator(
-                                                progress = { (monitorData.memPercent / 100f).coerceIn(0f, 1f) },
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                            Text(
-                                                tr(appLang, "${formatSize(monitorData.memUsedKb * 1024L, appLang)} из ${formatSize(monitorData.memTotalKb * 1024L, appLang)} • swap: ${monitorData.swapPercent}%", "${formatSize(monitorData.memUsedKb * 1024L, appLang)} of ${formatSize(monitorData.memTotalKb * 1024L, appLang)} • swap: ${monitorData.swapPercent}%"),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                                item {
-                                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(tr(appLang, "Диск и сеть", "Disk and network"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                tr(appLang, "Диск занят на ${monitorData.diskPercent}% • свободно ${formatSize(monitorData.diskFree, appLang)}", "Disk used ${monitorData.diskPercent}% • free ${formatSize(monitorData.diskFree, appLang)}"),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            LinearProgressIndicator(
-                                                progress = { (monitorData.diskPercent / 100f).coerceIn(0f, 1f) },
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                            if (monitorData.netIface.isNotBlank()) {
-                                                Text(
-                                                    tr(appLang, "Сеть ${monitorData.netIface}: входящий ${formatSize(monitorData.netRxBps, appLang)}/с • исходящий ${formatSize(monitorData.netTxBps, appLang)}/с", "Network ${monitorData.netIface}: in ${formatSize(monitorData.netRxBps, appLang)}/s • out ${formatSize(monitorData.netTxBps, appLang)}/s"),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    fontFamily = FontFamily.Monospace
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                if (monitorData.temps.isNotEmpty()) {
-                                    item {
-                                        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(tr(appLang, "Температуры", "Temperatures"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                                monitorData.temps.forEach { temp ->
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Text(
-                                                            temp.name,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.weight(1f),
-                                                            maxLines = 1
-                                                        )
-                                                        Text(
-                                                            "${temp.celsius} °C",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = if (temp.celsius >= 80f) {
-                                                                MaterialTheme.colorScheme.error
-                                                            } else {
-                                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                item {
-                                    Text(
-                                        tr(appLang, "Данные обновляются каждые 2 секунды, пока открыт раздел.", "Data refreshes every 2 seconds while this section is open."),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            MonitorScreenContent(
+                                conn = conn,
+                                monitorData = monitorData,
+                                cpuHistory = cpuHistory.toList(),
+                                memHistory = memHistory.toList(),
+                                appLang = appLang
+                            )
                         }
                         BridgeScreen.UPDATES -> {
-                            Column(
-                                modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                UpdatesSection(
-                                    appLang = appLang,
-                                    currentVersion = currentVersionName,
-                                    currentBuild = currentBuild,
-                                    state = updateState,
-                                    serverInfo = updatesServerInfo ?: conn.info,
-                                    checkEnabled = updateCheckEnabled,
-                                    onRecheck = { checkForUpdates(true) },
-                                    onDownload = { downloadUpdate() },
-                                    onInstall = { installDownloadedUpdate() },
-                                    onOpenSettings = { screen = BridgeScreen.SETTINGS }
-                                )
-                            }
+                            UpdatesScreen(
+                                appLang = appLang,
+                                currentVersionName = currentVersionName,
+                                currentBuild = currentBuild,
+                                updateState = updateState,
+                                updatesServerInfo = updatesServerInfo,
+                                updateCheckEnabled = updateCheckEnabled,
+                                onRecheck = { checkForUpdates(true) },
+                                onDownload = { downloadUpdate() },
+                                onInstall = { installDownloadedUpdate() },
+                                onOpenSettings = { screen = BridgeScreen.SETTINGS }
+                            )
                         }
                         BridgeScreen.CREDITS -> {
-                            Column(
-                                modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Text(tr(appLang, "Авторы", "Credits"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                Text(
-                                    tr(appLang, "Люди, которые тащат этот проект", "The people behind this project"),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        CreditRow(role = tr(appLang, "Тестер", "Tester"), name = "Andrew1284prod")
-                                        CreditRow(role = tr(appLang, "Двигатель прогресса", "Engine of progress"), name = "Andrew1284prod")
-                                        CreditRow(role = tr(appLang, "Разработчик идей", "Idea developer"), name = "Andrew1284prod")
-                                        CreditRow(role = tr(appLang, "Кодер", "Coder"), name = "AI")
-                                    }
-                                }
-                                Text(
-                                    tr(appLang, "Andrew's Bridge — телефон, ПК и одна локальная сеть.", "Andrew's Bridge — phone, PC and one local network."),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(tr(appLang, "Сборка", "Build") + " " + currentVersionName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        Text(tr(appLang, "S — Stable: стабильный релиз", "S — Stable: a stable release"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(tr(appLang, "MRS — Maybe-Really-Stable: ну, почти стабильно", "MRS — Maybe-Really-Stable: well, almost stable"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(tr(appLang, "BF — Bug-Fix: фикс багов", "BF — Bug-Fix: bug fixes"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(tr(appLang, "HF — HotFix: срочный фикс", "HF — HotFix: urgent fix"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(tr(appLang, "NSIG — Not-Stable-I-Guess: нестабильно, наверное", "NSIG — Not-Stable-I-Guess: not stable, I guess"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(tr(appLang, "YOLO — Yolo: рискнули — улетело", "YOLO — Yolo: sent it anyway"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(tr(appLang, "WIP — Work-In-Progress: ещё делается", "WIP — Work-In-Progress: still in progress"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
+                            CreditsScreen(
+                                appLang = appLang,
+                                currentVersionName = currentVersionName,
+                                currentBuild = currentBuild
+                            )
+                        }
+                        BridgeScreen.SCREEN -> {
+                            ScreenRemoteScreen(
+                                conn = conn,
+                                appLang = appLang,
+                                onBackToControl = { screen = BridgeScreen.CONTROL }
+                            )
+                        }
+                        BridgeScreen.CLIPBOARD -> {
+                            ClipboardScreenContent(
+                                conn = conn,
+                                appLang = appLang,
+                                clipboardSyncMode = clipboardSyncMode,
+                                onModeChange = { setClipboardSyncMode(it) },
+                                pcClipboardPreview = pcClipboardPreview,
+                                phoneClipboardPreview = phoneClipboardPreview,
+                                pendingPcClipboard = pendingPcClipboard,
+                                onSendPhoneToPc = { sendClipboardNow() },
+                                onSendPcToPhone = { sendPcClipboardToPhone() },
+                                onRefresh = { refreshClipboardPreviews() },
+                                onOpenSettings = { screen = BridgeScreen.SETTINGS },
+                                onApplyPending = { applyPendingPcClipboard() },
+                                onDismissPending = { dismissPendingPcClipboard() }
+                            )
                         }
                         BridgeScreen.SETTINGS -> {
                             LazyColumn(
@@ -5133,12 +4972,9 @@ internal fun AndrewBridgeApp() {
                                         onRefreshPermissions = { refreshPermissions() },
                                         notifPermGranted = notifPermGranted,
                                         onRequestNotifPermission = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                                        clipboardEnabled = clipboardEnabled,
-                                        onClipboardEnabled = { setClipboardEnabled(it) },
-                                        clipboardNote = lastClipboardNote,
                                         onTestNotifyToPc = { testNotifyToPc() },
                                         onTestNotifyToPhone = { testNotifyToPhone() },
-                                        onSendClipboardNow = { sendClipboardNow() },
+                                        onOpenClipboardSection = { screen = BridgeScreen.CLIPBOARD; refreshClipboardPreviews() },
                         backgroundEnabled = backgroundEnabled,
                         onBackgroundEnabled = { setBackgroundEnabled(it) },
                         boundName = savedName,
@@ -5162,7 +4998,11 @@ internal fun AndrewBridgeApp() {
                         onStartMenuEnabled = { setStartMenuEnabled(it) },
                         showUpdateBadge = showUpdateBadge,
                         onShowUpdateBadge = { setShowUpdateBadge(it) },
-                        onOpenUpdates = { screen = BridgeScreen.UPDATES }
+                        onOpenUpdates = { screen = BridgeScreen.UPDATES },
+                        debugLoggingEnabled = debugLoggingEnabled,
+                        onDebugLoggingEnabled = { setDebugLoggingEnabled(it) },
+                        motionBlurEnabled = motionBlurEnabled,
+                        onMotionBlurEnabled = { setMotionBlurEnabled(it) }
                                     )
                                 }
                                 item {
@@ -5306,7 +5146,8 @@ internal fun AndrewBridgeApp() {
         }
     }
     if (revealBitmap != null) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        val blurMod = if (motionBlurEnabled) Modifier.blur(10.dp) else Modifier
+        Canvas(modifier = Modifier.fillMaxSize().then(blurMod)) {
             val bmp = revealBitmap!!
             val clip = Path().apply {
                 addRect(Rect(Offset.Zero, size))

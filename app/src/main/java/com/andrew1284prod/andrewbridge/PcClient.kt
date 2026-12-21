@@ -138,6 +138,64 @@ class PcClient(val baseUrl: String, private val authHash: String = "") {
         return result
     }
 
+    fun screenSnapshot(quality: Int = 55, maxWidth: Int = 1280): ByteArray =
+        getBytes("api/screen/snapshot", "quality" to quality.toString(), "maxWidth" to maxWidth.toString())
+
+    fun mouseMove(dx: Int, dy: Int, smoothMs: Int = 0) {
+        val obj = JSONObject()
+        obj.put("action", "move")
+        obj.put("dx", dx)
+        obj.put("dy", dy)
+        if (smoothMs > 0) obj.put("smoothMs", smoothMs)
+        postJson("api/input/mouse", obj)
+    }
+
+    fun mouseClick(button: String = "left") {
+        val obj = JSONObject()
+        obj.put("action", "click")
+        obj.put("button", button)
+        postJson("api/input/mouse", obj)
+    }
+
+    fun mouseDown(button: String = "left") {
+        val obj = JSONObject()
+        obj.put("action", "down")
+        obj.put("button", button)
+        postJson("api/input/mouse", obj)
+    }
+
+    fun mouseUp(button: String = "left") {
+        val obj = JSONObject()
+        obj.put("action", "up")
+        obj.put("button", button)
+        postJson("api/input/mouse", obj)
+    }
+
+    fun mouseScroll(steps: Int) {
+        val obj = JSONObject()
+        obj.put("action", "scroll")
+        obj.put("steps", steps)
+        postJson("api/input/mouse", obj)
+    }
+
+    fun sendText(text: String) {
+        val obj = JSONObject()
+        obj.put("text", text)
+        postJson("api/input/key", obj)
+    }
+
+    fun sendKey(key: String, modifiers: List<String> = emptyList(), action: String = "press") {
+        val obj = JSONObject()
+        obj.put("key", key)
+        obj.put("action", action)
+        if (modifiers.isNotEmpty()) {
+            val arr = org.json.JSONArray()
+            modifiers.forEach { arr.put(it) }
+            obj.put("modifiers", arr)
+        }
+        postJson("api/input/key", obj)
+    }
+
     fun getClipboard(): PcClipboard {
         val obj = getJson("api/clipboard")
         return PcClipboard(
@@ -171,11 +229,12 @@ class PcClient(val baseUrl: String, private val authHash: String = "") {
         return postJson("api/clipboard", obj).optBoolean("applied", false)
     }
 
-    fun listApps(): List<RemoteApp> {
-        val arr = getJson("api/apps").optJSONArray("apps") ?: return emptyList()
+    fun listApps(all: Boolean = false): List<RemoteApp> {
+        val arr = if (all) getJson("api/apps", "all" to "1").optJSONArray("apps") else getJson("api/apps").optJSONArray("apps")
+        val list = arr ?: return emptyList()
         val result = mutableListOf<RemoteApp>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
+        for (i in 0 until list.length()) {
+            val obj = list.optJSONObject(i) ?: continue
             result.add(
                 RemoteApp(
                     id = obj.optString("id", ""),
@@ -383,7 +442,7 @@ class PcClient(val baseUrl: String, private val authHash: String = "") {
         return postJson("api/input/gamepad", obj).optBoolean("ok", false)
     }
 
-    fun screenBytes(): ByteArray = getBytes("api/screen")
+
 
     fun rumbleEvents(after: Long, waitSec: Int = 0): RumblePoll {
         val obj = if (waitSec > 0) {

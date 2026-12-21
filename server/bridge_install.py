@@ -192,6 +192,28 @@ def _run(cmd: list[str], log) -> None:
         raise RuntimeError(f"command failed ({result.returncode}): {' '.join(cmd)}\n{result.stderr.strip()}")
 
 
+def runtime_dep_hint() -> str | None:
+    """Return install hint for optional screen-stream dep if missing."""
+    if shutil.which("gst-inspect-1.0"):
+        r = subprocess.run(["gst-inspect-1.0", "pipewiresrc"], capture_output=True, text=True)
+        if r.returncode == 0:
+            return None
+    # map common distros
+    if shutil.which("xbps-install"):
+        return "sudo xbps-install -Sy gstreamer1-pipewire"
+    if shutil.which("apt-get"):
+        return "sudo apt-get install -y gstreamer1.0-pipewire"
+    if shutil.which("pacman"):
+        return "sudo pacman -S --needed gst-plugin-pipewire"
+    if shutil.which("dnf"):
+        return "sudo dnf install -y gstreamer1-plugin-pipewire pipewire-gstreamer"
+    if shutil.which("zypper"):
+        return "sudo zypper install -y gstreamer-plugin-pipewire"
+    if shutil.which("apk"):
+        return "sudo apk add gst-plugins-good pipewire-gstreamer"
+    return "install your distro's GStreamer PipeWire plugin (pipewiresrc) for universal Wayland screen streaming"
+
+
 def install_app(system_wide: bool, log, sudo_runner=None) -> dict[str, Path]:
     """Installs the app payload. sudo_runner(cmd_list) runs a command through
     sudo (used only for system-wide installs); None means direct execution."""
@@ -214,7 +236,7 @@ def install_app(system_wide: bool, log, sudo_runner=None) -> dict[str, Path]:
     run_privileged(["mkdir", "-p", str(install_dir), str(paths["data_dir"]), str(paths["launcher"].parent),
                     str(paths["desktop"].parent), str(paths["icon"].parent)])
     # code files
-    for name in ("pc_server.py", "tui_app.py", "installer_app.py", "bridge_install.py", "tray_app.py"):
+    for name in ("pc_server.py", "tui_app.py", "installer_app.py", "bridge_install.py", "tray_app.py", "portal_screencast.py"):
         src = payload / name
         if src.is_file():
             run_privileged(["cp", str(src), str(install_dir / name)])
@@ -297,6 +319,11 @@ def install_app(system_wide: bool, log, sudo_runner=None) -> dict[str, Path]:
                 subprocess.run(cache_cmd, capture_output=True, timeout=30)
             except Exception:
                 pass
+    hint = runtime_dep_hint()
+    if hint:
+        log(f"WARNING: screen stream PipeWire plugin missing. For universal Wayland portal streaming run: {hint}")
+    else:
+        log("screen stream PipeWire plugin: ok")
     return paths
 
 

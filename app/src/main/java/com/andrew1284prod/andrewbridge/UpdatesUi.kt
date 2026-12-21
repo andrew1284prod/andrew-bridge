@@ -40,9 +40,111 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+
+@Composable
+private fun MarkdownBody(text: String, modifier: Modifier = Modifier) {
+    val lines = text.replace("\r\n", "\n").lines()
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (raw in lines) {
+            val line = raw.trimEnd()
+            if (line.isBlank()) {
+                Spacer(Modifier.height(2.dp))
+                continue
+            }
+            when {
+                line.startsWith("### ") -> Text(
+                    markdownInline(line.removePrefix("### ").trim()),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                line.startsWith("## ") -> Text(
+                    markdownInline(line.removePrefix("## ").trim()),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                line.startsWith("# ") -> Text(
+                    markdownInline(line.removePrefix("# ").trim()),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                line.startsWith("- ") || line.startsWith("* ") -> Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("•", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        markdownInline(line.removePrefix("- ").removePrefix("* ").trim()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                else -> Text(
+                    markdownInline(line),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+private fun markdownInline(text: String) = buildAnnotatedString {
+    var i = 0
+    while (i < text.length) {
+        when {
+            text.startsWith("**", i) -> {
+                val end = text.indexOf("**", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                        append(text.substring(i + 2, end))
+                    }
+                    i = end + 2
+                } else {
+                    append("**")
+                    i += 2
+                }
+            }
+            text.startsWith("`", i) -> {
+                val end = text.indexOf('`', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                        append(text.substring(i + 1, end))
+                    }
+                    i = end + 1
+                } else {
+                    append('`')
+                    i += 1
+                }
+            }
+            text.startsWith("*", i) && !text.startsWith("**", i) -> {
+                val end = text.indexOf('*', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                        append(text.substring(i + 1, end))
+                    }
+                    i = end + 1
+                } else {
+                    append('*')
+                    i += 1
+                }
+            }
+            else -> {
+                append(text[i])
+                i += 1
+            }
+        }
+    }
+}
 
 // App updates screen content: animated gradient header, status card with the
 // download/install flow, paired-server version card and release notes.
@@ -313,11 +415,9 @@ internal fun UpdatesSection(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        release.body,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())
+                    MarkdownBody(
+                        text = release.body,
+                        modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())
                     )
                 }
             }

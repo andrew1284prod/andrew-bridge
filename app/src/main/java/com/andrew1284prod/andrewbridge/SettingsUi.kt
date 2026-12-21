@@ -45,12 +45,9 @@ internal fun SettingsSection(
     onRefreshPermissions: () -> Unit,
     notifPermGranted: Boolean,
     onRequestNotifPermission: () -> Unit,
-    clipboardEnabled: Boolean,
-    onClipboardEnabled: (Boolean) -> Unit,
-    clipboardNote: String,
     onTestNotifyToPc: () -> Unit,
     onTestNotifyToPhone: () -> Unit,
-    onSendClipboardNow: () -> Unit,
+    onOpenClipboardSection: () -> Unit,
     backgroundEnabled: Boolean,
     onBackgroundEnabled: (Boolean) -> Unit,
     boundName: String,
@@ -74,7 +71,11 @@ internal fun SettingsSection(
     foregroundPollSec: Float = 25f,
     onForegroundPollSec: (Float) -> Unit = {},
     terminalPollSec: Float = 20f,
-    onTerminalPollSec: (Float) -> Unit = {}
+    onTerminalPollSec: (Float) -> Unit = {},
+    debugLoggingEnabled: Boolean = false,
+    onDebugLoggingEnabled: (Boolean) -> Unit = {},
+    motionBlurEnabled: Boolean = true,
+    onMotionBlurEnabled: (Boolean) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(tr(appLang, "Настройки", "Settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -186,12 +187,19 @@ internal fun SettingsSection(
         Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(tr(appLang, "Буфер обмена", "Clipboard"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                SwitchRow(
-                    title = tr(appLang, "Синхронизация буфера", "Clipboard sync"),
-                    subtitle = tr(appLang, "Телефон ↔ ПК. Работает при открытом приложении; в фоне Android может ограничивать доступ к буферу. На ПК нужен wl-copy/wl-paste или xclip.", "Phone ↔ PC. Works while the app is open; Android may limit clipboard access in the background. The PC needs wl-copy/wl-paste or xclip."),
-                    checked = clipboardEnabled,
-                    onCheckedChange = onClipboardEnabled
+                Text(
+                    tr(
+                        appLang,
+                        "Управление буфером (содержимое, ручная отправка, режим синхронизации ПК → телефон) вынесено в отдельную секцию.",
+                        "Clipboard controls (contents, manual send, PC → phone sync mode) are in a separate section."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                OutlinedButton(onClick = onOpenClipboardSection, shape = RoundedCornerShape(14.dp)) {
+                    Text(tr(appLang, "Открыть секцию буфера", "Open clipboard section"))
+                }
+
                 Text(tr(appLang, "Фоновая работа", "Background work"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 SwitchRow(
                     title = tr(appLang, "Фоновая служба", "Background service"),
@@ -225,17 +233,6 @@ internal fun SettingsSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                if (clipboardNote.isNotBlank()) {
-                    Text(
-                        clipboardNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-                OutlinedButton(onClick = onSendClipboardNow, enabled = conn != null, shape = RoundedCornerShape(14.dp)) {
-                    Text(tr(appLang, "Отправить буфер телефона на ПК сейчас", "Send phone clipboard to PC now"))
                 }
             }
         }
@@ -275,6 +272,50 @@ internal fun SettingsSection(
                     options = listOf("2s" to 2f, "10s" to 10f, "20s" to 20f),
                     selected = terminalPollSec,
                     onSelect = onTerminalPollSec
+                )
+            }
+        }
+
+        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(tr(appLang, "Интерфейс", "Interface"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                SwitchRow(
+                    title = tr(appLang, "Мягкий переход (motion blur)", "Smooth transition (motion blur)"),
+                    subtitle = tr(appLang, "Более медленный и мягкий переход при смене темы/языка.", "Slower and softer transition when switching theme/language."),
+                    checked = motionBlurEnabled,
+                    onCheckedChange = onMotionBlurEnabled
+                )
+            }
+        }
+
+        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(tr(appLang, "Диагностика и логи", "Diagnostics & logs"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    tr(
+                        appLang,
+                        "Когда включено, приложение пишет подробный лог работы и ошибок в файл на телефоне. Крэши сохраняются даже если лог выключен.",
+                        "When enabled, the app writes a detailed log of activity and errors to a file on the phone. Crashes are saved even when logging is off."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = debugLoggingEnabled,
+                        onClick = { onDebugLoggingEnabled(!debugLoggingEnabled) },
+                        label = { Text(if (debugLoggingEnabled) tr(appLang, "Логирование: ВКЛ", "Logging: ON") else tr(appLang, "Логирование: ВЫКЛ", "Logging: OFF")) }
+                    )
+                }
+                Text(
+                    tr(
+                        appLang,
+                        "Путь: Downloads/andrew's bridge/ГГГГ-ММ-ДД.log (например ${java.time.LocalDate.now()}.log). Старые записи дописываются в файл за этот день.",
+                        "Path: Downloads/andrew's bridge/YYYY-MM-DD.log (e.g. ${java.time.LocalDate.now()}.log). New entries are appended to that day's file."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = FontFamily.Monospace
                 )
             }
         }

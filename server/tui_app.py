@@ -53,7 +53,7 @@ from textual.widgets import (
     TextArea,
 )
 
-VERSION = "45-YOLO"
+VERSION = "46-WIP"
 BUILD_NUMBER, _, BUILD_SUFFIX = VERSION.partition("-")
 
 
@@ -283,6 +283,15 @@ class BridgeTuiApp(App):
                 with Horizontal():
                     yield Button("", id="clearPasswordButton")
                     yield Button("", id="openDataButton")
+            with TabPane(self.t("Обновления", "Updates"), id="updates"):
+                yield Label("", id="updatesTitleLabel", classes="section")
+                yield Label("", id="updatesCurrentLabel")
+                yield Label("", id="updatesLatestLabel")
+                yield Label("", id="updatesStatusLabel", classes="muted")
+                with Horizontal():
+                    yield Button("", id="checkUpdatesButton", variant="primary")
+                yield Label("", id="updatesHintLabel", classes="muted")
+
             with TabPane("Credits", id="credits"):
                 yield Label("", id="creditsTitleLabel", classes="section")
                 yield Label("", id="creditsSubtitleLabel", classes="muted")
@@ -305,6 +314,7 @@ class BridgeTuiApp(App):
         sys.stderr = self.log_writer  # type: ignore[assignment]
         self.apply_language()
         self.refresh_state()
+        self.refresh_stream_info()
         self.set_interval(0.15, self._drain_log_queue)
 
     def _drain_log_queue(self) -> None:
@@ -365,6 +375,10 @@ class BridgeTuiApp(App):
         self._set_button("#folderButton", self.t("Папка данных", "Data folder"))
         self._set_button("#backgroundButton", self.t("В фон", "To background"))
         self._set_button("#bgStopButton", self.t("Остановить фон", "Stop background"))
+        self._set_text("#updatesTitleLabel", self.t("Обновления Andrew's Bridge", "Andrew's Bridge updates"))
+        self._set_text("#updatesCurrentLabel", self.t(f"Текущая сборка: {VERSION} (build {BUILD_NUMBER})", f"Current build: {VERSION} (build {BUILD_NUMBER})"))
+        self._set_button("#checkUpdatesButton", self.t("Проверить обновления", "Check for updates"))
+        self._set_text("#updatesHintLabel", self.t("Проверяет последний релиз GitHub (AppImage/сервер).", "Checks the latest GitHub release (AppImage/server)."))
         self._set_text("#creditsTitleLabel", self.t("Авторы", "Credits"))
         self._set_text("#creditsSubtitleLabel", self.t("Люди, которые тащат этот проект", "The people behind this project"))
         self._set_text(
@@ -768,6 +782,105 @@ class BridgeTuiApp(App):
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         self._load_selected_note(event.list_view.index or 0)
 
+    def _stream_url(self) -> str:
+        host = pc_server.primary_ip() or "127.0.0.1"
+        port = int(self.config.get("port") or 8787)
+        return f"http://{host}:{port}/api/screen/stream"
+
+    def refresh_stream_info(self) -> None:
+        st = pc_server.screen_stream_status()
+        running = bool(st.get("running"))
+        mode = st.get("mode") or "-"
+        fps = st.get("fps") or 0
+        url = self._stream_url()
+        backend = st.get('backend') or '-'
+        status = self.t(
+            f"Стрим: {'запущен' if running else 'остановлен'} · режим: {mode} · fps: {fps} · захват: {backend}",
+            f"Stream: {'running' if running else 'stopped'} · mode: {mode} · fps: {fps} · capture: {backend}"
+        )
+        self._set_text("#streamStatusLabel", status)
+        self._set_text("#streamUrlLabel", self.t(f"URL: {url}", f"URL: {url}") if running else self.t("URL появится после запуска стрима.", "URL will appear after stream starts."))
+        hint = self.t(
+            "Нормальный стрим через ffmpeg (один процесс, реальный кодек). "
+            "По умолчанию H.264 (MPEG-TS) — можно открыть в mpv/VLC/ffplay: "
+            f"mpv --no-cache --untimed --profile=low-latency '{url}'. "
+            "OBS убран из приложения; эта вкладка управляет стримом напрямую.",
+            "Normal stream via ffmpeg (single process, real codec). "
+            "Default is H.264 (MPEG-TS) — open in mpv/VLC/ffplay: "
+            f"mpv --no-cache --untimed --profile=low-latency '{url}'. "
+            "OBS removed from app; this tab controls the stream directly."
+        )
+        self._set_text("#streamHintLabel", hint)
+
+    def start_stream(self) -> None:
+        try:
+            st = pc_server.start_screen_stream(fps=15, max_width=1600, quality=55, codec="h264")
+            self.notify(self.t("Стрим запущен", "Stream started"))
+            print(f"screen stream started: {st}")
+        except Exception as e:
+            self.notify(self.t(f"Ошибка запуска стрима: {e}", f"Stream start error: {e}"), severity="error")
+            print(f"screen stream start error: {e}")
+        self.refresh_stream_info()
+
+    def stop_stream(self) -> None:
+        try:
+            pc_server.stop_screen_stream()
+            self.notify(self.t("Стрим остановлен", "Stream stopped"))
+            print("screen stream stopped")
+        except Exception as e:
+            self.notify(self.t(f"Ошибка остановки: {e}", f"Stop error: {e}"), severity="error")
+        self.refresh_stream_info()
+
+    def check_updates(self) -> None:
+        self._set_text("#updatesStatusLabel", self.t("Проверяю...", "Checking..."))
+        def worker():
+            try:
+                import urllib.request, json as _json
+                req = urllib.request.Request(
+                    "https://api.github.com/repos/andrew1284prod/andrew-bridge/releases/latest",
+                    headers={"User-Agent": "AndrewsBridge", "Accept": "application/vnd.github+json"}
+                )
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    data = _json.loads(r.read().decode("utf-8", errors="replace"))
+                tag = str(data.get("tag_name") or "")
+                name = str(data.get("name") or tag)
+                body = str(data.get("body") or "")
+                # crude build parse: leading number
+                import re as _re
+                m = _re.match(r"v?(\d+)", tag)
+                latest_build = int(m.group(1)) if m else 0
+                current = BUILD_NUMBER
+                if latest_build > current:
+                    msg = self.t(f"Доступно обновление: {name} ({tag})", f"Update available: {name} ({tag})")
+                elif latest_build == current and latest_build != 0:
+                    msg = self.t(f"У тебя актуальная версия: {tag}", f"You are up to date: {tag}")
+                else:
+                    msg = self.t(f"Последний релиз: {name} ({tag})", f"Latest release: {name} ({tag})")
+                appimage = ""
+                for a in (data.get("assets") or []):
+                    n = str(a.get("name") or "")
+                    if n.lower().endswith(".appimage"):
+                        appimage = str(a.get("browser_download_url") or "")
+                        break
+                extra = self.t(f"AppImage: {appimage}", f"AppImage: {appimage}") if appimage else ""
+                def ui():
+                    self._set_text("#updatesLatestLabel", msg)
+                    hint = extra or self.t("Релизов AppImage в assets не найдено.", "No AppImage asset found in release.")
+                    if body.strip():
+                        hint = hint + "\n\n" + body.strip()[:800]
+                    self._set_text("#updatesHintLabel", hint)
+                    self._set_text("#updatesStatusLabel", self.t("Готово.", "Done."))
+                self.call_from_thread(ui)
+            except Exception as e:
+                err = str(e)
+                def ui():
+                    self._set_text("#updatesStatusLabel", self.t(f"Ошибка проверки: {err}", f"Check failed: {err}"))
+                try:
+                    self.call_from_thread(ui)
+                except Exception:
+                    pass
+        threading.Thread(target=worker, daemon=True).start()
+
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
         if button_id == "startButton":
@@ -805,6 +918,8 @@ class BridgeTuiApp(App):
             self.apply_language()
         elif button_id == "openDataButton":
             self._open_path(self.data_dir)
+        elif button_id == "checkUpdatesButton":
+            self.check_updates()
         elif button_id == "deleteAppButton":
             self.delete_app_flow()
         elif button_id == "cancelUninstallButton":

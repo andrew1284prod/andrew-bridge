@@ -35,8 +35,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 VERSION = 2
-APP_BUILD = 45
-APP_BUILD_NAME = "45-YOLO"
+APP_BUILD = 46
+APP_BUILD_NAME = "46-WIP"
 BEACON_PORT = 47474
 _BG_THREADS_STARTED = False
 
@@ -470,6 +470,8 @@ APP_CATALOG = [
     {"id": "rpcs3", "name": "RPCS3", "cmd": ["rpcs3"]},
 ]
 
+APP_USAGE_FILE = DATA_ROOT / "app_usage.json"
+
 POWER_COMMANDS = {
     "shutdown": ["sudo", "-n", "/usr/sbin/poweroff"],
     "reboot": ["sudo", "-n", "/usr/sbin/reboot"],
@@ -487,11 +489,150 @@ def app_available(cmd: list) -> bool:
     return shutil.which(cmd[0]) is not None
 
 
-def list_apps() -> list:
-    return [
-        {"id": app["id"], "name": app["name"], "available": app_available(app["cmd"])}
-        for app in APP_CATALOG
+def _load_app_usage() -> dict:
+    today = datetime.now().strftime("%Y-%m-%d")
+    try:
+        if APP_USAGE_FILE.exists():
+            data = json.loads(APP_USAGE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("date") == today and isinstance(data.get("counts"), dict):
+                return data["counts"]
+    except Exception:
+        pass
+    return {}
+
+
+def _save_app_usage(counts: dict) -> None:
+    today = datetime.now().strftime("%Y-%m-%d")
+    try:
+        APP_USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        APP_USAGE_FILE.write_text(json.dumps({"date": today, "counts": counts}, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _bump_app_usage(app_id: str) -> None:
+    counts = _load_app_usage()
+    counts[app_id] = int(counts.get(app_id, 0) or 0) + 1
+    _save_app_usage(counts)
+
+
+def _desktop_apps() -> list[dict]:
+    """Discover launchable desktop apps (best-effort, works across DE/WM)."""
+    dirs = [
+        Path.home() / ".local/share/applications",
+        Path("/usr/share/applications"),
+        Path("/usr/local/share/applications"),
+        Path("/var/lib/flatpak/exports/share/applications"),
+        Path.home() / ".local/share/flatpak/exports/share/applications",
     ]
+    seen = set()
+    out = []
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.desktop")):
+            if f.name in seen:
+                continue
+            seen.add(f.name)
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                continue
+            name = ""
+            exec_line = ""
+            nodisplay = False
+            hidden = False
+            typ = ""
+            for line in text.splitlines():
+                if line.startswith("[") and line.strip().lower() != "[desktop entry]":
+                    break
+                if line.startswith("Name=") and not name:
+                    name = line.split("=",1)[1].strip()
+                elif line.startswith("Exec=") and not exec_line:
+                    exec_line = line.split("=",1)[1].strip()
+                elif line.startswith("NoDisplay="):
+                    nodisplay = line.split("=",1)[1].strip().lower() == "true"
+                elif line.startswith("Hidden="):
+                    hidden = line.split("=",1)[1].strip().lower() == "true"
+                elif line.startswith("Type="):
+                    typ = line.split("=",1)[1].strip()
+            if not name or not exec_line or nodisplay or hidden or (typ and typ != "Application"):
+                continue
+            # clean exec field codes
+            import shlex as _shlex
+            try:
+                parts = _shlex.split(exec_line)
+            except Exception:
+                parts = exec_line.split()
+            parts = [p for p in parts if not (p.startswith("%") and len(p)==2)]
+            if not parts:
+                continue
+            # skip steam game shortcuts (noisy; often stale/uninstalled)
+            if any("steam://rungameid/" in p for p in parts):
+                continue
+            # availability check
+            avail = False
+            if parts[0] == "flatpak" and len(parts) >= 3 and parts[1] == "run":
+                app_id = parts[2]
+                try:
+                    res = subprocess.run(["flatpak", "info", "--show-commit", app_id], capture_output=True, text=True, timeout=3)
+                    avail = res.returncode == 0
+                except Exception:
+                    avail = False
+            elif parts[0] == "env":
+                # env VAR=... cmd ...
+                cmd_bin = next((x for x in parts[1:] if "=" not in x), None)
+                avail = bool(cmd_bin and shutil.which(cmd_bin))
+            else:
+                avail = shutil.which(parts[0]) is not None or Path(parts[0]).exists()
+            if not avail:
+                continue
+            out.append({
+                "id": f"desktop:{f.name}",
+                "name": name,
+                "cmd": parts,
+                "available": True,
+                "desktop": f.name,
+            })
+    return out
+
+
+def list_apps(all_apps: bool = False) -> list:
+    usage = _load_app_usage()
+    # built-ins
+    items = []
+    for app in APP_CATALOG:
+        items.append({
+            "id": app["id"],
+            "name": app["name"],
+            "available": app_available(app["cmd"]),
+            "uses": int(usage.get(app["id"], 0) or 0),
+            "cmd": app["cmd"],
+        })
+    # discovered desktop apps
+    for app in _desktop_apps():
+        items.append({
+            "id": app["id"],
+            "name": app["name"],
+            "available": True,
+            "uses": int(usage.get(app["id"], 0) or 0),
+            "cmd": app.get("cmd", []),
+        })
+    # sort by usage desc, then available, then name
+    items.sort(key=lambda a: (-int(a.get("uses", 0)), 0 if a.get("available") else 1, a.get("name","").lower()))
+    # keep ids/cmds resolvable by storing in memory
+    global _APP_CACHE
+    _APP_CACHE = {a["id"]: a for a in items}
+    if all_apps:
+        picked = [a for a in items if a.get("available") or a.get("uses",0) > 0]
+        picked.sort(key=lambda a: (0 if a.get("available") else 1, a.get("name","").lower()))
+        return [{"id": a["id"], "name": a["name"], "available": a.get("available", True), "uses": a.get("uses", 0)} for a in picked]
+    # return top 10 most used today (available first when tied)
+    top = [a for a in items if a.get("available") or a.get("uses",0) > 0][:10]
+    return [{"id": a["id"], "name": a["name"], "available": a.get("available", True), "uses": a.get("uses", 0)} for a in top]
+
+
+_APP_CACHE: dict[str, dict] = {}
 
 
 def run_media_seek(position_sec: float) -> dict:
@@ -1853,6 +1994,11 @@ def _virtual_device(kind: str) -> int:
                 ff_max=16,
                 extra_evbits=[_EV_FF],
             )
+        elif kind == "keyboard":
+            fd = _create_uinput(
+                "AndrewBridge Keyboard",
+                keys=sorted(set(_KEYCODE_MAP.values())),
+            )
         else:
             raise ValueError(f"unknown virtual device {kind}")
         _VIRTUAL_DEVICES[kind] = fd
@@ -1865,16 +2011,29 @@ def _virtual_device(kind: str) -> int:
 _MOUSE_BUTTON_CODES = {"left": _BTN_LEFT, "right": _BTN_RIGHT, "middle": _BTN_MIDDLE}
 
 
-def virtual_mouse_move(dx: int, dy: int) -> None:
+def virtual_mouse_move(dx: int, dy: int, smooth_ms: int = 0) -> None:
     fd = _virtual_device("mouse")
-    events = []
-    if dx:
-        events.append((_EV_REL, _REL_X, int(dx)))
-    if dy:
-        events.append((_EV_REL, _REL_Y, int(dy)))
-    if events:
-        events.append((_EV_SYN, _SYN_REPORT, 0))
-        _write_input_events(fd, events)
+    dx = int(dx); dy = int(dy)
+    if not dx and not dy:
+        return
+    if smooth_ms <= 0:
+        steps_n = 1
+    else:
+        steps_n = max(1, min(20, smooth_ms // 10))
+    for i in range(steps_n):
+        # spread remainder to last steps
+        step_dx = dx // steps_n + (1 if i < (dx % steps_n) else 0) if dx >= 0 else -((-dx) // steps_n + (1 if i < ((-dx) % steps_n) else 0))
+        step_dy = dy // steps_n + (1 if i < (dy % steps_n) else 0) if dy >= 0 else -((-dy) // steps_n + (1 if i < ((-dy) % steps_n) else 0))
+        events = []
+        if step_dx:
+            events.append((_EV_REL, _REL_X, int(step_dx)))
+        if step_dy:
+            events.append((_EV_REL, _REL_Y, int(step_dy)))
+        if events:
+            events.append((_EV_SYN, _SYN_REPORT, 0))
+            _write_input_events(fd, events)
+        if i < steps_n - 1 and smooth_ms > 0:
+            time.sleep(smooth_ms / steps_n / 1000.0)
 
 
 def virtual_mouse_button(button: str, pressed: bool) -> None:
@@ -1909,6 +2068,34 @@ for _i in range(1, 13):
 _MODIFIER_MAP = {"ctrl": "ctrl", "control": "ctrl", "alt": "alt", "shift": "shift",
                 "win": "logo", "meta": "logo", "logo": "logo", "super": "logo", "altgr": "altgr"}
 
+# --- uinput keyboard (reliable hold across requests) --------------------------
+# Linux evdev keycodes for keys exposed in UI.
+_KEYCODE_MAP = {
+    "esc": 1, "escape": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10, "0": 11,
+    "minus": 12, "-": 12, "equal": 13, "=": 13, "backspace": 14, "tab": 15,
+    "q": 16, "w": 17, "e": 18, "r": 19, "t": 20, "y": 21, "u": 22, "i": 23, "o": 24, "p": 25,
+    "leftbrace": 26, "[": 26, "rightbrace": 27, "]": 27, "enter": 28, "return": 28,
+    "control_l": 29, "ctrl": 29, "control": 29,
+    "a": 30, "s": 31, "d": 32, "f": 33, "g": 34, "h": 35, "j": 36, "k": 37, "l": 38,
+    "semicolon": 39, ";": 39, "apostrophe": 40, "'": 40, "grave": 41, "`": 41,
+    "shift_l": 42, "shift": 42,
+    "backslash": 43, "\\": 43,
+    "z": 44, "x": 45, "c": 46, "v": 47, "b": 48, "n": 49, "m": 50,
+    "comma": 51, ",": 51, "dot": 52, ".": 52, "period": 52, "slash": 53, "/": 53,
+    "shift_r": 54,
+    "kpasterisk": 55,
+    "alt_l": 56, "alt": 56,
+    "space": 57, " ": 57,
+    "capslock": 58,
+    "f1": 59, "f2": 60, "f3": 61, "f4": 62, "f5": 63, "f6": 64, "f7": 65, "f8": 66, "f9": 67, "f10": 68,
+    "f11": 87, "f12": 88,
+    "up": 103, "left": 105, "right": 106, "down": 108,
+    "pageup": 104, "prior": 104, "pagedown": 109, "next": 109,
+    "home": 102, "end": 107, "insert": 110, "delete": 111,
+    "super_l": 125, "super": 125, "meta_l": 125, "logo": 125, "win": 125,
+    "super_r": 126,
+}
+
 
 def type_text_with_wtype(text: str) -> dict:
     wtype = shutil.which("wtype")
@@ -1922,17 +2109,88 @@ def type_text_with_wtype(text: str) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def press_key_with_wtype(key: str, modifiers) -> dict:
+def _uinput_keycode(key: str) -> int | None:
+    raw = str(key).strip().lower()
+    # normalize common names
+    aliases = {
+        "return": "enter", "escape": "esc", "backspace": "backspace",
+        "page_up": "pageup", "page_down": "pagedown",
+        "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right",
+        "control_l": "control_l", "control_r": "control_l", "ctrl_l": "control_l",
+        "alt_l": "alt_l", "alt_r": "alt_l",
+        "shift_l": "shift_l", "shift_r": "shift_l",
+        "super_l": "super_l", "meta": "super_l", "win": "super_l", "logo": "super_l",
+    }
+    raw = aliases.get(raw, raw)
+    return _KEYCODE_MAP.get(raw)
+
+
+def press_key_uinput(key: str, modifiers, action: str = "press") -> dict:
+    code = _uinput_keycode(key)
+    if code is None:
+        return {"ok": False, "error": f"unknown key for uinput: {key}"}
+    try:
+        fd = _virtual_device("keyboard")
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    mod_codes = []
+    for m in (modifiers or []):
+        mc = _uinput_keycode(str(m))
+        if mc is not None and mc not in mod_codes:
+            mod_codes.append(mc)
+    try:
+        events = []
+        for mc in mod_codes:
+            events.append((_EV_KEY, mc, 1))
+        if action == "down":
+            events.append((_EV_KEY, code, 1))
+        elif action == "up":
+            events.append((_EV_KEY, code, 0))
+        else:
+            events.append((_EV_KEY, code, 1))
+            events.append((_EV_SYN, _SYN_REPORT, 0))
+            events.append((_EV_KEY, code, 0))
+        for mc in reversed(mod_codes):
+            events.append((_EV_KEY, mc, 0))
+        events.append((_EV_SYN, _SYN_REPORT, 0))
+        _write_input_events(fd, events)
+        return {"ok": True, "tool": "uinput"}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def press_key_with_wtype(key: str, modifiers, action: str = "press") -> dict:
+    # Prefer uinput for reliable key hold across separate requests.
+    u = press_key_uinput(key, modifiers, action)
+    if u.get("ok"):
+        return u
+    # Fallback to wtype
     wtype = shutil.which("wtype")
     if not wtype:
-        return {"ok": False, "error": "wtype not installed"}
-    xkb_key = _KEY_NAME_MAP.get(key.lower(), key)
+        return {"ok": False, "error": u.get("error") or "wtype not installed"}
+    raw = str(key).strip()
+    xkb_key = _KEY_NAME_MAP.get(raw.lower(), raw)
+    mod_key = _MODIFIER_MAP.get(raw.lower())
     mods = [_MODIFIER_MAP.get(str(m).lower()) for m in (modifiers or [])]
     mods = [m for m in mods if m]
     args = [wtype]
     for mod in mods:
         args += ["-M", mod]
-    args += ["-k", xkb_key]
+    if action == "down":
+        if mod_key and not mods:
+            args += ["-M", mod_key]
+        else:
+            args += ["-P", xkb_key]
+    elif action == "up":
+        if mod_key and not mods:
+            args += ["-m", mod_key]
+        else:
+            args += ["-p", xkb_key]
+    else:
+        if mod_key and not mods:
+            args += ["-M", mod_key, "-m", mod_key]
+        else:
+            args += ["-k", xkb_key]
     for mod in reversed(mods):
         args += ["-m", mod]
     try:
@@ -2019,14 +2277,276 @@ def gamepad_watchdog_loop() -> None:
             pass
         time.sleep(1)
 
-def capture_screen_jpeg() -> bytes:
+# --- Screen stream (ffmpeg-managed, real codec) --------------------------------
+STREAM_LOCK = threading.Lock()
+STREAM_PROC: subprocess.Popen | None = None
+STREAM_FEEDER: threading.Thread | None = None
+STREAM_INFO: dict = {"running": False, "fps": 0, "mode": "", "url_path": "/api/screen/stream"}
+
+
+def _stop_stream_locked() -> None:
+    global STREAM_PROC, STREAM_FEEDER
+    proc = STREAM_PROC
+    STREAM_PROC = None
+    feeder = STREAM_FEEDER
+    STREAM_FEEDER = None
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    # feeder can be a Thread (grim feeder) or a Popen (portal helper)
+    if isinstance(feeder, subprocess.Popen):
+        if feeder.poll() is None:
+            try: feeder.terminate()
+            except Exception: pass
+            try: feeder.wait(timeout=2)
+            except Exception:
+                try: feeder.kill()
+                except Exception: pass
+    elif feeder is not None and hasattr(feeder, "is_alive") and feeder.is_alive():
+        # grim feeder thread will exit when proc stdin closes
+        pass
+    STREAM_INFO.update({"running": False, "fps": 0, "mode": ""})
+
+
+def stop_screen_stream() -> None:
+    with STREAM_LOCK:
+        _stop_stream_locked()
+
+
+def screen_stream_status() -> dict:
+    with STREAM_LOCK:
+        running = STREAM_PROC is not None and STREAM_PROC.poll() is None
+        if not running and STREAM_INFO.get("running"):
+            _stop_stream_locked()
+        return dict(STREAM_INFO)
+
+
+def _grim_frame_feeder(proc: subprocess.Popen, fps: int, max_width: int, quality: int) -> None:
+    """Feed grim JPEG frames into ffmpeg stdin (image2pipe). One ffmpeg process = real codec pipeline."""
     grim = shutil.which("grim")
-    if not grim:
-        raise RuntimeError("grim not installed")
-    res = subprocess.run([grim, "-t", "jpeg", "-q", "60", "-"], capture_output=True, timeout=15)
-    if res.returncode != 0 or not res.stdout:
-        raise RuntimeError((res.stderr or b"").decode("utf-8", errors="replace").strip()[-200:] or "grim failed")
-    return res.stdout
+    interval = 1.0 / max(1, min(30, fps))
+    # capture at reduced scale when possible to cut latency (grim -s scales output)
+    # 1.0 = full, 0.5 = half etc. We approximate from max_width (assume ~1920px wide desktop).
+    scale_arg = None
+    if max_width and max_width <= 960:
+        scale_arg = "0.5"
+    elif max_width and max_width <= 1280:
+        scale_arg = "0.67"
+    elif max_width and max_width <= 1600:
+        scale_arg = "0.83"
+    while proc.poll() is None:
+        started = time.monotonic()
+        try:
+            if not grim:
+                break
+            cmd = [grim, "-t", "jpeg", "-q", str(max(10, min(95, quality)))]
+            if scale_arg:
+                cmd += ["-s", scale_arg]
+            cmd += ["-c", "-"]
+            res = subprocess.run(cmd, capture_output=True, timeout=10)
+            if res.returncode != 0 or not res.stdout:
+                time.sleep(interval)
+                continue
+            if proc.stdin:
+                proc.stdin.write(res.stdout)
+                proc.stdin.flush()
+        except Exception:
+            time.sleep(0.2)
+        elapsed = time.monotonic() - started
+        sleep_for = interval - elapsed
+        if sleep_for > 0:
+            time.sleep(sleep_for)
+    try:
+        if proc.stdin:
+            proc.stdin.close()
+    except Exception:
+        pass
+
+
+def _detect_capture_backend() -> str:
+    # Explicit override
+    env = (os.environ.get("ANDREW_BRIDGE_CAPTURE") or "").strip().lower()
+    if env in ("x11", "x11grab", "pipewire", "grim", "portal"):
+        return env
+    # X11 session
+    if os.environ.get("DISPLAY") and os.environ.get("XDG_SESSION_TYPE", "").lower() == "x11":
+        return "x11grab"
+    # Wayland: prefer portal+pipewire when gstreamer pipewiresrc is available (universal, low-lag)
+    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or os.environ.get("WAYLAND_DISPLAY"):
+        gst = shutil.which("gst-inspect-1.0")
+        if gst:
+            r = subprocess.run([gst, "pipewiresrc"], capture_output=True, text=True)
+            if r.returncode == 0:
+                return "portal"
+        if shutil.which("grim"):
+            return "grim"
+    # Fallbacks
+    if shutil.which("grim"):
+        return "grim"
+    if os.environ.get("DISPLAY"):
+        return "x11grab"
+    return "grim"
+
+
+def start_screen_stream(fps: int = 10, max_width: int = 1280, quality: int = 55, codec: str = "h264") -> dict:
+    """Start a managed ffmpeg screen stream. Returns status dict."""
+    global STREAM_PROC, STREAM_FEEDER
+    ffmpeg = shutil.which("ffmpeg")
+    grim = shutil.which("grim")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg not installed")
+    fps = max(1, min(30, int(fps)))
+    max_width = max(480, min(2560, int(max_width)))
+    quality = max(10, min(95, int(quality)))
+    codec = "h264" if str(codec).lower() in ("h264", "h.264", "ts", "mpegts") else "mjpeg"
+    backend = _detect_capture_backend()
+    q = max(2, min(31, int(31 - (quality * 0.28))))
+
+    with STREAM_LOCK:
+        _stop_stream_locked()
+        vf = f"scale='min({max_width},iw)':-2"
+        common_out = [
+            "-an",
+            "-vf", vf,
+        ]
+        if codec == "h264":
+            out_args = common_out + [
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                "-pix_fmt", "yuv420p",
+                "-g", str(max(5, fps)), "-keyint_min", str(max(1, fps // 2)),
+                "-x264-params", "bframes=0:rc-lookahead=0:sync-lookahead=0:sliced-threads=1",
+                "-muxdelay", "0", "-muxpreload", "0",
+                "-f", "mpegts", "pipe:1"
+            ]
+            mode = "h264-mpegts"
+        else:
+            out_args = common_out + [
+                "-c:v", "mjpeg", "-q:v", str(q),
+                "-f", "mpjpeg", "-boundary_tag", "andrewbridgeframe", "pipe:1"
+            ]
+            mode = "mjpeg"
+
+        if backend == "x11grab" and os.environ.get("DISPLAY"):
+            display = os.environ.get("DISPLAY", ":0")
+            screen = os.environ.get("X11_SCREEN", "0")
+            size = os.environ.get("ANDREW_BRIDGE_CAPTURE_SIZE")  # optional WxH
+            in_args = ["-fflags", "nobuffer+flush_packets", "-flags", "low_delay",
+                       "-f", "x11grab", "-framerate", str(fps)]
+            if size:
+                in_args += ["-video_size", size]
+            in_args += ["-i", f"{display}.{screen}"]
+            cmd = [ffmpeg, "-hide_banner", "-loglevel", "error"] + in_args + out_args
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            feeder = None
+        elif backend == "pipewire" and os.environ.get("ANDREW_BRIDGE_PIPEWIRE_NODE"):
+            node = os.environ["ANDREW_BRIDGE_PIPEWIRE_NODE"]
+            cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
+                   "-fflags", "nobuffer+flush_packets", "-flags", "low_delay",
+                   "-f", "pipewire", "-framerate", str(fps), "-i", node] + out_args
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            feeder = None
+        elif backend == "portal":
+            helper = Path(__file__).with_name("portal_screencast.py")
+            if not helper.exists():
+                raise RuntimeError("portal_screencast.py not found")
+            portal_proc = subprocess.Popen([sys.executable, str(helper)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            node = None
+            deadline = time.time() + 90
+            try:
+                while time.time() < deadline:
+                    line = portal_proc.stdout.readline() if portal_proc.stdout else ''
+                    if not line:
+                        if portal_proc.poll() is not None:
+                            err = (portal_proc.stderr.read() if portal_proc.stderr else '')[-400:]
+                            raise RuntimeError(err or "portal helper exited")
+                        time.sleep(0.1); continue
+                    line=line.strip()
+                    if line.startswith('{'):
+                        try:
+                            info = json.loads(line)
+                        except Exception:
+                            continue
+                        if info.get('node_id'):
+                            node = str(info['node_id']); break
+                        if info.get('error'):
+                            raise RuntimeError(str(info.get('error')))
+            except Exception:
+                try: portal_proc.terminate()
+                except Exception: pass
+                raise
+            if not node:
+                try: portal_proc.terminate()
+                except Exception: pass
+                raise RuntimeError("portal: no node_id")
+
+            gst = shutil.which("gst-launch-1.0")
+            has_gst_pw = False
+            if gst and shutil.which("gst-inspect-1.0"):
+                pr = subprocess.run(["gst-inspect-1.0", "pipewiresrc"], capture_output=True, text=True)
+                has_gst_pw = pr.returncode == 0
+            if gst and has_gst_pw:
+                # GStreamer pipewire capture -> H.264 MPEG-TS (universal Wayland via portal)
+                bitrate = max(500, min(8000, 1200 + (fps * 80)))
+                gop = max(5, fps)
+                # pick encoder
+                def _has_elem(name):
+                    return subprocess.run(["gst-inspect-1.0", name], capture_output=True, text=True).returncode == 0
+                enc = None
+                if _has_elem("vah264enc"):
+                    enc = ["vah264enc", "!", "video/x-h264,profile=constrained-baseline"]
+                elif _has_elem("openh264enc"):
+                    enc = ["openh264enc", "complexity=0", "!", "video/x-h264,profile=baseline"]
+                elif _has_elem("x264enc"):
+                    enc = ["x264enc", "tune=zerolatency", "speed-preset=ultrafast", f"bitrate={bitrate}", f"key-int-max={gop}", "bframes=0", "!", "video/x-h264,profile=baseline"]
+                if enc is None:
+                    try: portal_proc.terminate()
+                    except Exception: pass
+                    raise RuntimeError("No H.264 GStreamer encoder found (need openh264enc/vah264enc/x264enc)")
+                cmd = [
+                    gst, "-q",
+                    "pipewiresrc", f"path={node}", "do-timestamp=true", "!",
+                    "videorate", "!", f"video/x-raw,framerate={fps}/1", "!",
+                    "videoconvert", "!",
+                    "videoscale", "!", f"video/x-raw,width={max_width}", "!",
+                ] + enc + [
+                    "!", "h264parse", "config-interval=1", "!",
+                    "mpegtsmux", "!",
+                    "fdsink", "fd=1"
+                ]
+                proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                feeder = portal_proc  # keep portal session alive
+            else:
+                cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
+                       "-fflags", "nobuffer+flush_packets", "-flags", "low_delay",
+                       "-f", "pipewire", "-framerate", str(fps), "-i", node] + out_args
+                proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                feeder = portal_proc  # keep portal session alive; stopped in _stop_stream_locked
+        else:
+            # grim feeder (wlroots/niri fallback) - universal enough for wlroots; also works where grim works
+            if not grim:
+                raise RuntimeError("No capture backend available (need grim for Wayland/wlroots or DISPLAY for X11)")
+            cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
+                   "-fflags", "nobuffer+flush_packets", "-flags", "low_delay",
+                   "-probesize", "32", "-analyzeduration", "0",
+                   "-f", "image2pipe", "-vcodec", "mjpeg", "-r", str(fps), "-i", "pipe:0"] + out_args
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            feeder = threading.Thread(target=_grim_frame_feeder, args=(proc, fps, max_width, quality), daemon=True)
+            feeder.start()
+            backend = "grim"
+
+        STREAM_PROC = proc
+        STREAM_FEEDER = feeder
+        STREAM_INFO.update({"running": True, "fps": fps, "mode": mode, "url_path": "/api/screen/stream", "max_width": max_width, "quality": quality, "backend": backend})
+        return dict(STREAM_INFO)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2127,7 +2647,8 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/apks":
                 self.send_json({"files": list_apks()})
             elif route == "/api/apps":
-                self.send_json({"apps": list_apps()})
+                all_apps = query.get("all", ["0"])[0] in ("1", "true", "yes")
+                self.send_json({"apps": list_apps(all_apps=all_apps)})
             elif route == "/api/media/state":
                 self.send_json(media_state())
             elif route == "/api/gamepad/rumble":
@@ -2159,18 +2680,78 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     wait_sec = 0.0
                 self.send_json(read_terminal_output(session, after, wait_sec))
-            elif route == "/api/screen":
+            elif route == "/api/screen/status":
+                self.send_json({"ok": True, "stream": screen_stream_status()})
+            elif route == "/api/screen/snapshot":
+                # Lightweight preview frame for mobile app (single frame). Real stream is /api/screen/stream.
                 try:
-                    jpeg = capture_screen_jpeg()
-                except Exception as exc:  # noqa: BLE001
-                    self.send_json({"error": str(exc)}, 500)
+                    quality = int((query.get("quality") or ["55"])[0])
+                except Exception:
+                    quality = 55
+                try:
+                    max_width = int((query.get("maxWidth") or ["1280"])[0])
+                except Exception:
+                    max_width = 1280
+                grim = shutil.which("grim")
+                ffmpeg = shutil.which("ffmpeg")
+                if not grim:
+                    self.send_json({"error": "grim not installed"}, 500)
                     return
+                cmd = [grim, "-t", "jpeg", "-q", str(max(10, min(95, quality))), "-c", "-"]
+                res = subprocess.run(cmd, capture_output=True, timeout=15)
+                if res.returncode != 0 or not res.stdout:
+                    self.send_json({"error": (res.stderr or b"").decode("utf-8", errors="replace").strip()[-200:] or "grim failed"}, 500)
+                    return
+                data = res.stdout
+                if max_width > 0 and ffmpeg:
+                    try:
+                        q = max(2, min(31, int(31 - (quality * 0.28))))
+                        r = subprocess.run(
+                            [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+                             "-vf", f"scale='min({max_width},iw)':-2",
+                             "-q:v", str(q), "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+                            input=data, capture_output=True, timeout=10
+                        )
+                        if r.returncode == 0 and r.stdout:
+                            data = r.stdout
+                    except Exception:
+                        pass
                 self.send_response(200)
                 self.send_header("Content-Type", "image/jpeg")
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(jpeg)))
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(jpeg)
+                self.wfile.write(data)
+            elif route == "/api/screen/stream":
+                # Serve the currently running ffmpeg-managed stream (started from TUI).
+                with STREAM_LOCK:
+                    proc = STREAM_PROC
+                    info = dict(STREAM_INFO)
+                if not proc or proc.poll() is not None:
+                    self.send_json({"error": "screen stream is not running (start it in TUI)"}, 409)
+                    return
+                mode = str(info.get("mode") or "")
+                if mode == "h264-mpegts":
+                    content_type = "video/mp2t"
+                else:
+                    content_type = "multipart/x-mixed-replace; boundary=andrewbridgeframe"
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Pragma", "no-cache")
+                self.end_headers()
+                try:
+                    while True:
+                        chunk = proc.stdout.read(4096) if proc.stdout else b""
+                        if not chunk:
+                            if proc.poll() is not None:
+                                break
+                            time.sleep(0.02)
+                            continue
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except Exception:
+                    pass
             elif route == "/api/clipboard":
                 with CLIPBOARD_LOCK:
                     self.send_json(dict(CLIPBOARD_STATE))
@@ -2378,18 +2959,30 @@ class Handler(BaseHTTPRequestHandler):
             app_id = str(data.get("app", ""))
             app = next((a for a in APP_CATALOG if a["id"] == app_id), None)
             if app is None:
+                # refresh cache if needed
+                if not _APP_CACHE:
+                    list_apps()
+                cached = _APP_CACHE.get(app_id)
+                if cached:
+                    app = {"id": cached["id"], "name": cached.get("name", app_id), "cmd": cached.get("cmd", [])}
+            if app is None:
                 self.send_json({"ok": False, "error": "unknown app"}, 404)
                 return
-            if not app_available(app["cmd"]):
+            cmd = app.get("cmd") or []
+            if not cmd:
+                self.send_json({"ok": False, "error": "app has no command"}, 400)
+                return
+            if not (app_id.startswith("desktop:") or app_available(cmd)):
                 self.send_json({"ok": False, "error": "app not available"}, 404)
                 return
             try:
                 proc = subprocess.Popen(
-                    app["cmd"],
+                    cmd,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
                 )
+                _bump_app_usage(app_id)
                 self.send_json({"ok": True, "app": app_id, "pid": proc.pid})
             except Exception as exc:
                 self.send_json({"ok": False, "error": str(exc)}, 400)
@@ -2460,6 +3053,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": "no note or attachment id"}, 400)
                 return
             self.send_json({"ok": True, "deleted": delete_note_attachment(note_id, att_id)})
+        elif route == "/api/screen/stream/start":
+            try:
+                fps = int(data.get("fps", 15) or 15)
+                max_width = int(data.get("maxWidth", 1280) or 1280)
+                quality = int(data.get("quality", 55) or 55)
+                codec = str(data.get("codec", "h264") or "h264")
+                st = start_screen_stream(fps=fps, max_width=max_width, quality=quality, codec=codec)
+                self.send_json({"ok": True, "stream": st})
+            except Exception as exc:
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+        elif route == "/api/screen/stream/stop":
+            try:
+                stop_screen_stream()
+                self.send_json({"ok": True, "stream": screen_stream_status()})
+            except Exception as exc:
+                self.send_json({"ok": False, "error": str(exc)}, 500)
         elif route == "/api/apks/delete":
             rel = str(data.get("name", data.get("path", "")))
             target = safe_path(APK_DIR, rel)
@@ -2526,9 +3135,10 @@ class Handler(BaseHTTPRequestHandler):
                 button = "left"
             try:
                 if action == "move":
-                    dx = max(-1000, min(1000, int(data.get("dx", 0) or 0)))
-                    dy = max(-1000, min(1000, int(data.get("dy", 0) or 0)))
-                    virtual_mouse_move(dx, dy)
+                    dx = max(-2000, min(2000, int(data.get("dx", 0) or 0)))
+                    dy = max(-2000, min(2000, int(data.get("dy", 0) or 0)))
+                    smooth_ms = max(0, min(200, int(data.get("smoothMs", 0) or 0)))
+                    virtual_mouse_move(dx, dy, smooth_ms=smooth_ms)
                 elif action == "click":
                     virtual_mouse_click(button, 1)
                 elif action == "doubleclick":
@@ -2561,7 +3171,10 @@ class Handler(BaseHTTPRequestHandler):
                 modifiers = data.get("modifiers", [])
                 if not isinstance(modifiers, list):
                     modifiers = []
-                self.send_json(press_key_with_wtype(key, modifiers))
+                action = str(data.get("action", "press")).strip().lower()
+                if action not in ("press", "down", "up"):
+                    action = "press"
+                self.send_json(press_key_with_wtype(key, modifiers, action))
         elif route == "/api/input/gamepad":
             axes = data.get("axes", {}) if isinstance(data.get("axes", {}), dict) else {}
             buttons = data.get("buttons", {}) if isinstance(data.get("buttons", {}), dict) else {}

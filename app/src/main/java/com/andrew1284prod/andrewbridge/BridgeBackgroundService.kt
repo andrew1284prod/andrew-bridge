@@ -330,7 +330,10 @@ class BridgeBackgroundService : Service() {
             while (running) {
                 try {
                     val prefs = prefs()
-                    if (!prefs.getBoolean("background_mode", false) || !prefs.getBoolean("clipboard_sync", false)) {
+                    val modeName = prefs.getString("clipboard_sync_mode", null)
+                        ?: if (prefs.getBoolean("clipboard_sync", false)) "ON" else "OFF"
+                    val mode = runCatching { ClipboardSyncMode.valueOf(modeName) }.getOrDefault(ClipboardSyncMode.OFF)
+                    if (!prefs.getBoolean("background_mode", false) || mode == ClipboardSyncMode.OFF) {
                         Thread.sleep(1000)
                         continue
                     }
@@ -340,20 +343,28 @@ class BridgeBackgroundService : Service() {
                         continue
                     }
                     val client = PcClient(base, authHashFor(prefs, boundNick(prefs)))
-                    val lastClip = prefs.getString("last_clip_text", "") ?: ""
-                    val phoneText = readPhoneClipboard(applicationContext)?.takeIf { it.isNotBlank() }
-                    if (phoneText != null && phoneText != lastClip) {
-                        client.setClipboard(phoneText)
-                        prefs.edit().putString("last_clip_text", phoneText).apply()
-                    }
                     val since = prefs.getLong("last_clip_version", 0L)
                     val remote = client.clipboardWait(since, timeoutSec = 25)
                     prefs.edit().putLong("last_clip_version", remote.version).apply()
                     if (remote.changed && remote.text.isNotBlank()) {
                         val localNow = readPhoneClipboard(applicationContext)
-                        if (remote.text != localNow) {
-                            writePhoneClipboard(applicationContext, remote.text)
-                            prefs.edit().putString("last_clip_text", remote.text).apply()
+                        when (mode) {
+                            ClipboardSyncMode.ON -> {
+                                if (remote.text != localNow) {
+                                    writePhoneClipboard(applicationContext, remote.text)
+                                    prefs.edit().putString("last_clip_text", remote.text).apply()
+                                    BridgeLog.i("Clipboard", "service pc->phone applied ${remote.text.length} chars")
+                                }
+                            }
+                            ClipboardSyncMode.ASK -> {
+                                val pending = prefs.getString("pending_pc_clipboard", "") ?: ""
+                                if (remote.text != localNow && remote.text != pending) {
+                                    prefs.edit().putString("pending_pc_clipboard", remote.text).apply()
+                                    BridgeLog.i("Clipboard", "service pc->phone pending ask ${remote.text.length} chars")
+                                    showClipboardAskNotification(applicationContext, remote.text)
+                                }
+                            }
+                            ClipboardSyncMode.OFF -> {}
                         }
                     }
                 } catch (e: Exception) {
@@ -392,22 +403,7 @@ class BridgeBackgroundService : Service() {
     }
 
     private fun pushLocalClipboard() {
-        Thread {
-            try {
-                val prefs = prefs()
-                if (!prefs.getBoolean("clipboard_sync", false)) return@Thread
-                val base = prefs.getString("saved_base", "")?.takeIf { it.isNotBlank() } ?: return@Thread
-                val text = readPhoneClipboard(applicationContext)?.takeIf { it.isNotBlank() } ?: return@Thread
-                val lastClip = prefs.getString("last_clip_text", "") ?: ""
-                if (text == lastClip) return@Thread
-                PcClient(base, authHashFor(prefs, boundNick(prefs))).setClipboard(text)
-                prefs.edit().putString("last_clip_text", text).apply()
-            } catch (e: Exception) {
-                // transient; clipThread push-check retries
-            }
-        }.apply {
-            isDaemon = true
-            start()
-        }
+        // Auto phone->PC sync is intentionally disabled (Android blocks background clipboard reads;
+        // sync is one-way PC->phone by design). Manual send is available in the Clipboard section.
     }
 }

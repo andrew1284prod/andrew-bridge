@@ -67,6 +67,7 @@ cp "$REPO_DIR/server/tui_app.py" "$INSTALL_DIR/"
 cp "$REPO_DIR/server/installer_app.py" "$INSTALL_DIR/"
 cp "$REPO_DIR/server/bridge_install.py" "$INSTALL_DIR/"
 cp "$REPO_DIR/server/tray_app.py" "$INSTALL_DIR/"
+cp "$REPO_DIR/server/portal_screencast.py" "$INSTALL_DIR/"
 cp -r "$REPO_DIR/server/assets" "$INSTALL_DIR/assets"
 log "app files copied"
 
@@ -108,6 +109,26 @@ fi
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$APP_DIR/andrew-bridge.desktop" \
         || warn "desktop file validation reported issues (see above)"
+fi
+
+# --- optional runtime deps for screen streaming (best-effort) -------------------
+log "checking optional screen-stream deps (gstreamer pipewire plugin)..."
+if gst-inspect-1.0 pipewiresrc >/dev/null 2>&1; then
+    log "gst pipewiresrc: present"
+else
+    PKG=""
+    if command -v xbps-install >/dev/null 2>&1; then PKG="gstreamer1-pipewire"; fi
+    if command -v apt-get >/dev/null 2>&1; then PKG="gstreamer1.0-pipewire"; fi
+    if command -v pacman >/dev/null 2>&1; then PKG="gst-plugin-pipewire"; fi
+    if command -v dnf >/dev/null 2>&1; then PKG="gstreamer1-plugin-pipewire pipewire-gstreamer"; fi
+    if command -v zypper >/dev/null 2>&1; then PKG="gstreamer-plugin-pipewire"; fi
+    if command -v apk >/dev/null 2>&1; then PKG="gst-plugins-good pipewire-gstreamer"; fi
+    if [ -n "$PKG" ]; then
+        warn "gst pipewiresrc not found (needed for universal Wayland portal screen stream)."
+        warn "Install it manually: sudo <pkg-manager> install $PKG"
+    else
+        warn "gst pipewiresrc not found; install your distro's gstreamer pipewire plugin for portal screen streaming."
+    fi
 fi
 
 # --- smoke tests ------------------------------------------------------------------
