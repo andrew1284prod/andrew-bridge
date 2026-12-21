@@ -32,8 +32,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -70,6 +73,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
@@ -138,7 +143,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -166,9 +173,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.hypot
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-internal fun AndrewBridgeApp() {
+internal fun AndrewBridgeApp(initialScreen: BridgeScreen = BridgeScreen.HOME) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("pcbridge", Context.MODE_PRIVATE) }
     var themeMode by remember {
@@ -245,7 +252,7 @@ internal fun AndrewBridgeApp() {
     var langPref by remember { mutableStateOf(prefs.getString("app_lang", "auto") ?: "auto") }
     val deviceLanguage = remember { Locale.getDefault().language }
     val appLang = resolveAppLang(langPref, deviceLanguage)
-    var screen by rememberSaveable { mutableStateOf(BridgeScreen.HOME) }
+    var screen by rememberSaveable { mutableStateOf(initialScreen) }
     LaunchedEffect(screen) { BridgeLog.d("Nav", "screen=$screen") }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var menuOrder by remember { mutableStateOf(readMenuOrder(prefs)) }
@@ -298,6 +305,16 @@ internal fun AndrewBridgeApp() {
     var renameTarget by remember { mutableStateOf<RemoteFile?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<RemoteFile?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var showMoveDialog by remember { mutableStateOf(false) }
+    var moveTargets by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
+    var movePickerPath by remember { mutableStateOf("") }
+    var moveFolderItems by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
+    val haptic = LocalHapticFeedback.current
     val filesGridState = rememberLazyGridState()
     val filesNavKey = if (filesRoot == null) "root" else "$filesRoot:$currentPath"
     val viewerZoom = remember { Animatable(0f) }
@@ -309,10 +326,6 @@ internal fun AndrewBridgeApp() {
     var backgroundVersion by remember { mutableIntStateOf(0) }
     var hasBackground by remember { mutableStateOf(bgFile.exists()) }
     val bgBitmap = remember(backgroundVersion) { loadSampledBitmap(bgFile) }
-    var pickedFile by remember { mutableStateOf<File?>(null) }
-    var pickedName by remember { mutableStateOf("") }
-    var pickedSize by remember { mutableStateOf(0L) }
-    var lastUploaded by remember { mutableStateOf("") }
     var notifToPc by remember { mutableStateOf(prefs.getBoolean("notif_to_pc", true)) }
     var notifFromPc by remember { mutableStateOf(prefs.getBoolean("notif_from_pc", true)) }
     var clipboardSyncMode by remember {
@@ -944,6 +957,118 @@ internal fun AndrewBridgeApp() {
         }
     }
 
+    // Re-fetch /api/info so folder file counts and other header data on the
+    // root cards reflect uploads/deletes/downloads instead of connect-time
+    // values. Silent on failure (counts just stay stale).
+    fun refreshConnectionInfo() {
+        val conn = connection ?: return
+        scope.launch(Dispatchers.IO) {
+            try {
+                val info = PcClient(conn.baseUrl, conn.authHash).info()
+                withContext(Dispatchers.Main) {
+                    if (connection?.baseUrl == conn.baseUrl) {
+                        connection = PcConnection(conn.baseUrl, info, conn.authHash)
+                    }
+                }
+            } catch (e: Exception) {
+                BridgeLog.w("Files", "info refresh failed", e)
+            }
+        }
+    }
+
+    fun createFolderRemote(nameRaw: String) {
+        val conn = connection ?: return
+        val name = nameRaw.trim()
+        if (name.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                busyMessage = tr(appLang, "Создаю папку на ПК…", "Creating folder on PC…")
+                progress = -1f
+            }
+            try {
+                PcClient(conn.baseUrl, conn.authHash).createFolder("inbox", currentPath, name)
+                withContext(Dispatchers.Main) {
+                    busyMessage = null
+                    progress = -1f
+                    toast(tr(appLang, "Папка создана: $name", "Folder created: $name"))
+                    reloadCurrentFiles()
+                    refreshConnectionInfo()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    busyMessage = null
+                    progress = -1f
+                    toast(tr(appLang, "Ошибка создания папки: ${e.message}", "Folder creation error: ${e.message}"))
+                }
+            }
+        }
+    }
+
+    fun openMoveDialog(targets: List<RemoteFile>) {
+        if (targets.isEmpty()) return
+        moveTargets = targets
+        movePickerPath = ""
+        moveFolderItems = emptyList()
+        showMoveDialog = true
+    }
+
+    fun loadMoveFolders(path: String) {
+        val conn = connection ?: return
+        scope.launch(Dispatchers.IO) {
+            try {
+                val list = PcClient(conn.baseUrl, conn.authHash).listFiles("inbox", path).filter { it.isDir }
+                withContext(Dispatchers.Main) { moveFolderItems = list }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    moveFolderItems = emptyList()
+                    toast(tr(appLang, "Не удалось открыть папку: ${e.message}", "Could not open folder: ${e.message}"))
+                }
+            }
+        }
+    }
+
+    fun moveTargetsTo(destDir: String) {
+        val conn = connection ?: return
+        val targets = moveTargets
+        if (targets.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                busyMessage = tr(appLang, "Перемещаю на ПК…", "Moving on PC…")
+                progress = -1f
+            }
+            var ok = 0
+            var fail = 0
+            var skipped = 0
+            for (item in targets) {
+                val parent = item.path.substringBeforeLast('/', "")
+                if (parent == destDir) {
+                    skipped++
+                    continue
+                }
+                try {
+                    PcClient(conn.baseUrl, conn.authHash).moveRemote("inbox", item.path, destDir)
+                    ok++
+                } catch (e: Exception) {
+                    fail++
+                    BridgeLog.w("Files", "move failed ${item.path} -> $destDir", e)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                busyMessage = null
+                progress = -1f
+                showMoveDialog = false
+                if (viewerFile != null && targets.any { it.path == viewerFile?.path }) {
+                    viewerFile = null
+                }
+                selectionMode = false
+                selectedPaths = emptySet()
+                toast(tr(appLang, "Перемещено: $ok, уже там: $skipped, ошибок: $fail", "Moved: $ok, already there: $skipped, errors: $fail"))
+                reloadCurrentFiles()
+                refreshConnectionInfo()
+            }
+        }
+    }
+
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
@@ -1111,39 +1236,6 @@ internal fun AndrewBridgeApp() {
         }
     }
 
-    fun uploadPicked() {
-        val conn = connection ?: return
-        val file = pickedFile ?: return
-        scope.launch(Dispatchers.IO) {
-            withContext(Dispatchers.Main) {
-                busyMessage = tr(appLang, "Отправляю на ПК…", "Sending to PC…")
-                progress = -1f
-            }
-            try {
-                val subdir = if (filesRoot == "phone") currentPath else ""
-                val savedAs = PcClient(conn.baseUrl, conn.authHash).upload(file, pickedName, subdir) { p ->
-                    handler.post { progress = p }
-                }
-                withContext(Dispatchers.Main) {
-                    busyMessage = null
-                    progress = -1f
-                    lastUploaded = savedAs
-                    pickedFile = null
-                    pickedName = ""
-                    pickedSize = 0L
-                    toast(tr(appLang, "На ПК сохранено как $savedAs", "Saved on PC as $savedAs"))
-                    reloadCurrentFiles()
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    busyMessage = null
-                    progress = -1f
-                    toast(tr(appLang, "Ошибка отправки: ${e.message}", "Send error: ${e.message}"))
-                }
-            }
-        }
-    }
-
     fun openViewer(item: RemoteFile) {
         viewerSource = currentSource()
         viewerSourceRect = thumbnailRects[item.path]
@@ -1303,6 +1395,7 @@ internal fun AndrewBridgeApp() {
                         viewerFile = null
                     }
                     toast(tr(appLang, "Удалено: ${item.name}", "Deleted: ${item.name}"))
+                    refreshConnectionInfo()
                     reloadCurrentFiles()
                 }
             } catch (e: Exception) {
@@ -1313,6 +1406,66 @@ internal fun AndrewBridgeApp() {
                 }
             }
         }
+    }
+
+    fun toggleSelection(item: RemoteFile) {
+        selectedPaths = if (item.path in selectedPaths) selectedPaths - item.path else selectedPaths + item.path
+    }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedPaths = emptySet()
+    }
+
+    fun selectedItems(): List<RemoteFile> = files.filter { it.path in selectedPaths }
+
+    fun deleteSelectedRemote() {
+        val conn = connection ?: return
+        val targets = selectedItems()
+        if (targets.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                busyMessage = tr(appLang, "Удаляю выбранное: ${targets.size}…", "Deleting selected: ${targets.size}…")
+                progress = -1f
+            }
+            var ok = 0
+            var fail = 0
+            for (item in targets) {
+                try {
+                    PcClient(conn.baseUrl, conn.authHash).deleteRemote("inbox", item.path)
+                    ok++
+                } catch (e: Exception) {
+                    fail++
+                    BridgeLog.w("Files", "batch delete failed ${item.path}", e)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                busyMessage = null
+                progress = -1f
+                exitSelection()
+                refreshConnectionInfo()
+                toast(
+                    if (fail == 0) {
+                        tr(appLang, "Удалено файлов: $ok", "Deleted files: $ok")
+                    } else {
+                        tr(appLang, "Удалено: $ok, ошибок: $fail", "Deleted: $ok, errors: $fail")
+                    }
+                )
+                reloadCurrentFiles()
+            }
+        }
+    }
+
+    fun downloadSelectedRemote() {
+        val conn = connection ?: return
+        val targets = selectedItems().filter { !it.isDir }
+        if (targets.isEmpty()) {
+            toast(tr(appLang, "Нет файлов для скачивания (папки пропускаются)", "No files to download (folders are skipped)"))
+            return
+        }
+        TransferManager.enqueueDownloads(context, targets, currentSource(), conn.baseUrl, conn.authHash)
+        exitSelection()
+        toast(tr(appLang, "Скачивание в фоновую очередь: ${targets.size} файл(ов)", "Downloads queued in background: ${targets.size} file(s)"))
     }
 
     fun renameRemoteItem(item: RemoteFile, newName: String) {
@@ -2189,37 +2342,42 @@ internal fun AndrewBridgeApp() {
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
             scope.launch(Dispatchers.IO) {
                 try {
-                    var name = "file.bin"
-                    var size = 0L
-                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                            if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
-                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                    val copiedFiles = mutableListOf<File>()
+                    val copiedNames = mutableListOf<String>()
+                    for (uri in uris) {
+                        var name = "file.bin"
+                        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
+                            }
                         }
+                        val safe = name.replace(Regex("[^A-Za-z0-9._-]+"), "_").ifBlank { "file.bin" }
+                        val dir = File(context.cacheDir, "uploads").apply { mkdirs() }
+                        val dest = File(dir, "${System.currentTimeMillis()}_$safe")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            dest.outputStream().use { input.copyTo(it) }
+                        } ?: throw IllegalStateException(deviceTr("пустой файл", "empty file"))
+                        copiedFiles += dest
+                        copiedNames += name
                     }
-                    if (size <= 0L) {
-                        context.contentResolver.openFileDescriptor(uri, "r")?.use { size = it.statSize }
-                    }
-                    val safe = name.replace(Regex("[^A-Za-z0-9._-]+"), "_").ifBlank { "file.bin" }
-                    val dir = File(context.cacheDir, "uploads").apply { mkdirs() }
-                    val dest = File(dir, "${System.currentTimeMillis()}_$safe")
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        dest.outputStream().use { input.copyTo(it) }
-                    } ?: throw IllegalStateException(deviceTr("пустой файл", "empty file"))
-                    val finalSize = if (size > 0L) size else dest.length()
+                    val conn = connection
                     withContext(Dispatchers.Main) {
-                        pickedFile = dest
-                        pickedName = name
-                        pickedSize = finalSize
-                    }
-                    if (filesRoot == "phone") {
-                        uploadPicked()
+                        if (conn != null && copiedFiles.isNotEmpty()) {
+                            TransferManager.enqueueUploads(
+                                context, copiedFiles, copiedNames,
+                                if (filesRoot == "phone") currentPath else "",
+                                conn.baseUrl, conn.authHash
+                            )
+                            toast(tr(appLang, "В фоновую очередь загрузки: ${copiedFiles.size} файл(ов)", "Queued for background upload: ${copiedFiles.size} file(s)"))
+                        } else {
+                            copiedFiles.forEach { runCatching { it.delete() } }
+                            toast(tr(appLang, "Сначала подключись к ПК", "Connect to the PC first"))
+                        }
                     }
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) { toast(deviceTr("Не удалось открыть файл: ${e.message}", "Could not open file: ${e.message}")) }
@@ -2320,6 +2478,10 @@ internal fun AndrewBridgeApp() {
                 }
             }
         } else if (item.isText) {
+            // Header/footer rows are alpha-gated on viewerZoom>0.92 (hero
+            // transition for media); non-media files must snap it to 1 or
+            // the whole viewer chrome stays invisible.
+            viewerZoom.snapTo(1f)
             try {
                 val bytes = withContext(Dispatchers.IO) {
                     PcClient(conn.baseUrl, conn.authHash).downloadBytes(viewerSource, item.path)
@@ -2327,6 +2489,42 @@ internal fun AndrewBridgeApp() {
                 editText = bytes.decodeToString()
             } catch (e: Exception) {
                 editText = ""
+            }
+        } else {
+            viewerZoom.snapTo(1f)
+        }
+    }
+
+    // Selection is per-folder: changing root/path drops it.
+    LaunchedEffect(filesRoot, currentPath) {
+        exitSelection()
+    }
+
+    LaunchedEffect(showMoveDialog, movePickerPath) {
+        if (showMoveDialog) {
+            loadMoveFolders(movePickerPath)
+        }
+    }
+
+    // Refresh the listing and folder counts when background uploads finish
+    // while Files is open.
+    LaunchedEffect(TransferManager.tasks.map { it.status }) {
+        if (screen == BridgeScreen.FILES && filesRoot == "phone" &&
+            TransferManager.tasks.any { it.status == TransferStatus.DONE }
+        ) {
+            reloadCurrentFiles()
+            refreshConnectionInfo()
+        }
+    }
+
+    // Entering Files (or returning to the root folder cards) re-fetches the
+    // listing and /api/info, so the counts on the root cards are never the
+    // connect-time snapshot again.
+    LaunchedEffect(screen, filesRoot) {
+        if (screen == BridgeScreen.FILES) {
+            refreshConnectionInfo()
+            if (filesRoot != null && viewerFile == null) {
+                reloadCurrentFiles()
             }
         }
     }
@@ -3139,6 +3337,9 @@ internal fun AndrewBridgeApp() {
                             )
                         }
                         BridgeScreen.FILES -> {
+                            BackHandler(enabled = selectionMode) {
+                                exitSelection()
+                            }
                             BackHandler(enabled = viewerFile != null) {
                                 closeViewer()
                             }
@@ -3321,6 +3522,13 @@ internal fun AndrewBridgeApp() {
                                                 Text(tr(appLang, "Переименовать", "Rename"))
                                             }
                                             OutlinedButton(
+                                                onClick = { openMoveDialog(listOf(vf)) },
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(14.dp)
+                                            ) {
+                                                Text(tr(appLang, "Переместить", "Move"))
+                                            }
+                                            OutlinedButton(
                                                 onClick = { deleteTarget = vf },
                                                 modifier = Modifier.weight(1f),
                                                 shape = RoundedCornerShape(14.dp),
@@ -3437,7 +3645,9 @@ internal fun AndrewBridgeApp() {
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         OutlinedButton(onClick = {
-                                            if (targetPath.isNotEmpty()) {
+                                            if (selectionMode) {
+                                                exitSelection()
+                                            } else if (targetPath.isNotEmpty()) {
                                                 val parent = targetPath.substringBeforeLast('/', "")
                                                 currentPath = parent
                                                 files = emptyList()
@@ -3450,19 +3660,72 @@ internal fun AndrewBridgeApp() {
                                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null); Spacer(Modifier.width(8.dp)); Text(tr(appLang, "Назад", "Back"))
                                         }
                                         Text(
-                                            tr(appLang, "Файлы", "Files") + " / " + if (targetRoot == "phone") tr(appLang, "С телефона", "From phone") else tr(appLang, "С ПК", "From PC") + if (targetPath.isEmpty()) "" else "/$targetPath",
+                                            if (selectionMode) {
+                                                tr(appLang, "Выбрано: ${selectedPaths.size}", "Selected: ${selectedPaths.size}")
+                                            } else {
+                                                tr(appLang, "Файлы", "Files") + " / " + if (targetRoot == "phone") tr(appLang, "С телефона", "From phone") else tr(appLang, "С ПК", "From PC") + if (targetPath.isEmpty()) "" else "/$targetPath"
+                                            },
                                             modifier = Modifier.weight(1f),
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontFamily = FontFamily.Monospace,
                                             maxLines = 1
                                         )
-                                        if (targetRoot == "phone") {
+                                        if (targetRoot == "phone" && !selectionMode) {
                                             Button(onClick = { picker.launch(arrayOf("*/*")) }, shape = RoundedCornerShape(14.dp)) {
                                                 Icon(Icons.Filled.Add, contentDescription = null); Spacer(Modifier.width(6.dp)); Text(tr(appLang, "Файл", "File"))
+                                            }
+                                            OutlinedButton(
+                                                onClick = { newFolderName = ""; showCreateFolder = true },
+                                                shape = RoundedCornerShape(14.dp)
+                                            ) {
+                                                Icon(painterResource(R.drawable.ic_folder), contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr(appLang, "Папка", "Folder"))
                                             }
                                         }
                                         IconButton(onClick = { loadFiles(source, targetPath) }) {
                                             Icon(Icons.Filled.Refresh, contentDescription = tr(appLang, "Обновить", "Update"), tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                    if (selectionMode) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(8.dp).horizontalScroll(rememberScrollState()),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                TextButton(onClick = { selectedPaths = files.map { it.path }.toSet() }) {
+                                                    Text(tr(appLang, "Все", "All"))
+                                                }
+                                                Button(
+                                                    onClick = { downloadSelectedRemote() },
+                                                    enabled = selectedPaths.isNotEmpty(),
+                                                    shape = RoundedCornerShape(14.dp)
+                                                ) {
+                                                    Text(tr(appLang, "Скачать (${selectedPaths.size})", "Download (${selectedPaths.size})"))
+                                                }
+                                                if (targetRoot == "phone") {
+                                                    OutlinedButton(
+                                                        onClick = { openMoveDialog(selectedItems()) },
+                                                        enabled = selectedPaths.isNotEmpty(),
+                                                        shape = RoundedCornerShape(14.dp)
+                                                    ) {
+                                                        Text(tr(appLang, "Переместить (${selectedPaths.size})", "Move (${selectedPaths.size})"))
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { showBatchDeleteConfirm = true },
+                                                        enabled = selectedPaths.isNotEmpty(),
+                                                        shape = RoundedCornerShape(14.dp)
+                                                    ) {
+                                                        Text(tr(appLang, "Удалить (${selectedPaths.size})", "Delete (${selectedPaths.size})"), color = MaterialTheme.colorScheme.error)
+                                                    }
+                                                }
+                                                IconButton(onClick = { exitSelection() }) {
+                                                    Icon(Icons.Filled.Close, contentDescription = tr(appLang, "Снять выбор", "Clear selection"))
+                                                }
+                                            }
                                         }
                                     }
                                     Text(
@@ -3476,6 +3739,65 @@ internal fun AndrewBridgeApp() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontFamily = FontFamily.Monospace
                                     )
+                                    if (TransferManager.tasks.isNotEmpty()) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    tr(appLang, "Передачи (фон)", "Transfers (background)"),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (TransferManager.hasActive()) {
+                                                    TextButton(onClick = { TransferManager.cancelQueued() }) {
+                                                        Text(tr(appLang, "Отменить очередь", "Cancel queue"))
+                                                    }
+                                                }
+                                                TextButton(onClick = { TransferManager.clearFinished() }) {
+                                                    Text(tr(appLang, "Очистить", "Clear"))
+                                                }
+                                            }
+                                            TransferManager.tasks.reversed().take(8).forEach { task ->
+                                                Column {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            "${if (task.kind == TransferKind.UPLOAD) "↑" else "↓"} ${task.name}",
+                                                            modifier = Modifier.weight(1f),
+                                                            maxLines = 1,
+                                                            style = MaterialTheme.typography.bodySmall
+                                                        )
+                                                        when (task.status) {
+                                                            TransferStatus.QUEUED -> Text(tr(appLang, "в очереди", "queued"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                            TransferStatus.RUNNING -> Text(
+                                                                if (task.progress >= 0f) "${(task.progress * 100).toInt()}%" else tr(appLang, "идёт…", "running…"),
+                                                                style = MaterialTheme.typography.bodySmall
+                                                            )
+                                                            TransferStatus.DONE -> Text(tr(appLang, "готово", "done"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                                            TransferStatus.ERROR -> Text(tr(appLang, "ошибка", "error"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                                            TransferStatus.CANCELLED -> Text(tr(appLang, "отменено", "cancelled"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                        if (task.status == TransferStatus.QUEUED) {
+                                                            TextButton(onClick = { TransferManager.cancelTask(task) }) {
+                                                                Text(tr(appLang, "Отмена", "Cancel"))
+                                                            }
+                                                        }
+                                                    }
+                                                    if (task.status == TransferStatus.RUNNING) {
+                                                        if (task.progress >= 0f) {
+                                                            LinearProgressIndicator(progress = { task.progress }, modifier = Modifier.fillMaxWidth())
+                                                        } else {
+                                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                                        }
+                                                    }
+                                                    if (task.status == TransferStatus.ERROR && !task.error.isNullOrBlank()) {
+                                                        Text(task.error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     if (files.isEmpty()) {
                                         Text(
                                             if (targetRoot == "phone") tr(appLang, "Здесь пусто. Нажми «+ Файл», чтобы отправить что-нибудь с телефона.", "Empty here. Tap '+ File' to send something from the phone.") else tr(appLang, "Здесь пусто. Положи файлы в общую папку на ПК.", "Empty here. Put files into the shared folder on the PC."),
@@ -3492,19 +3814,34 @@ internal fun AndrewBridgeApp() {
                                             verticalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
                                             gridItems(files, key = { it.path }) { item ->
+                                                val isSelected = item.path in selectedPaths
                                                 Surface(
-                                                    onClick = {
-                                                        if (item.isDir) {
-                                                            currentPath = item.path
-                                                            files = emptyList()
-                                                            loadFiles(source, item.path)
-                                                        } else {
-                                                            openViewer(item)
+                                                    modifier = Modifier.combinedClickable(
+                                                        onClick = {
+                                                            if (selectionMode) {
+                                                                toggleSelection(item)
+                                                            } else if (item.isDir) {
+                                                                currentPath = item.path
+                                                                files = emptyList()
+                                                                loadFiles(source, item.path)
+                                                            } else {
+                                                                openViewer(item)
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            if (!selectionMode) {
+                                                                selectionMode = true
+                                                                selectedPaths = setOf(item.path)
+                                                            } else {
+                                                                toggleSelection(item)
+                                                            }
                                                         }
-                                                    },
+                                                    ),
                                                     shape = RoundedCornerShape(18.dp),
-                                                    color = MaterialTheme.colorScheme.surface,
-                                                    tonalElevation = 1.dp
+                                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                                    tonalElevation = 1.dp,
+                                                    border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
                                                 ) {
                                                     Column {
                                                         Box(
@@ -3546,7 +3883,22 @@ internal fun AndrewBridgeApp() {
                                                                     )
                                                                 }
                                                             }
-                                                            if (targetRoot == "phone") {
+                                                            if (selectionMode) {
+                                                                Box(modifier = Modifier.align(Alignment.TopStart).padding(6.dp)) {
+                                                                    Surface(
+                                                                        shape = CircleShape,
+                                                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.55f),
+                                                                        modifier = Modifier.size(36.dp)
+                                                                    ) {
+                                                                        Box(contentAlignment = Alignment.Center) {
+                                                                            if (isSelected) {
+                                                                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                            if (targetRoot == "phone" && !selectionMode) {
                                                                 Box(modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
                                                                     Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.size(36.dp)) {
                                                                         IconButton(onClick = { deleteTarget = item }, modifier = Modifier.size(36.dp)) {
@@ -3572,13 +3924,16 @@ internal fun AndrewBridgeApp() {
                                                                 )
                                                             }
                                                         }
-                                                        if (targetRoot == "phone" && item.isDir) {
+                                                        if (targetRoot == "phone" && item.isDir && !selectionMode) {
                                                             Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                                                                 TextButton(onClick = {
                                                                     renameTarget = item
                                                                     renameText = item.name
                                                                 }) {
                                                                     Text(tr(appLang, "Переименовать", "Rename"))
+                                                                }
+                                                                TextButton(onClick = { openMoveDialog(listOf(item)) }) {
+                                                                    Text(tr(appLang, "Переместить", "Move"))
                                                                 }
                                                                 TextButton(onClick = { deleteTarget = item }) {
                                                                     Text(tr(appLang, "Удалить", "Delete"), color = MaterialTheme.colorScheme.error)
@@ -3640,6 +3995,104 @@ internal fun AndrewBridgeApp() {
                                     },
                                     dismissButton = {
                                         TextButton(onClick = { deleteTarget = null }) { Text(tr(appLang, "Отмена", "Cancel")) }
+                                    }
+                                )
+                            }
+                            if (showBatchDeleteConfirm) {
+                                val targets = selectedItems()
+                                AlertDialog(
+                                    onDismissRequest = { showBatchDeleteConfirm = false },
+                                    title = { Text(tr(appLang, "Удалить выбранное?", "Delete selected?")) },
+                                    text = { Text(tr(appLang, "Будет удалено объектов: ${targets.size}. На ПК — безвозвратно.", "Objects to delete: ${targets.size}. Permanently removed on the PC.")) },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            showBatchDeleteConfirm = false
+                                            deleteSelectedRemote()
+                                        }) {
+                                            Text(tr(appLang, "Удалить", "Delete"), color = MaterialTheme.colorScheme.error)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showBatchDeleteConfirm = false }) { Text(tr(appLang, "Отмена", "Cancel")) }
+                                    }
+                                )
+                            }
+                            if (showCreateFolder) {
+                                AlertDialog(
+                                    onDismissRequest = { showCreateFolder = false },
+                                    title = { Text(tr(appLang, "Новая папка", "New folder")) },
+                                    text = {
+                                        OutlinedTextField(
+                                            value = newFolderName,
+                                            onValueChange = { newFolderName = it },
+                                            label = { Text(tr(appLang, "Имя папки", "Folder name")) },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            val name = newFolderName.trim()
+                                            if (name.isNotBlank()) {
+                                                createFolderRemote(name)
+                                            }
+                                            showCreateFolder = false
+                                        }) {
+                                            Text(tr(appLang, "Создать", "Create"))
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showCreateFolder = false }) { Text(tr(appLang, "Отмена", "Cancel")) }
+                                    }
+                                )
+                            }
+                            if (showMoveDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showMoveDialog = false },
+                                    title = { Text(tr(appLang, "Переместить в папку…", "Move to folder…")) },
+                                    text = {
+                                        Column(
+                                            modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                if (movePickerPath.isEmpty()) {
+                                                    tr(appLang, "Папка телефона (корень)", "Phone folder (root)")
+                                                } else {
+                                                    "/$movePickerPath"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontFamily = FontFamily.Monospace
+                                            )
+                                            if (movePickerPath.isNotEmpty()) {
+                                                TextButton(onClick = {
+                                                    movePickerPath = movePickerPath.substringBeforeLast('/', "")
+                                                }) {
+                                                    Text(tr(appLang, "↑ Наверх", "↑ Up"))
+                                                }
+                                            }
+                                            if (moveFolderItems.isEmpty()) {
+                                                Text(
+                                                    tr(appLang, "Подпапок нет — эту папку можно выбрать кнопкой ниже.", "No subfolders — pick this folder with the button below."),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            moveFolderItems.forEach { folder ->
+                                                TextButton(onClick = { movePickerPath = folder.path }) {
+                                                    Text("${folder.name} ›")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { moveTargetsTo(movePickerPath) }) {
+                                            Text(tr(appLang, "Сюда переместить", "Move here"))
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showMoveDialog = false }) { Text(tr(appLang, "Отмена", "Cancel")) }
                                     }
                                 )
                             }

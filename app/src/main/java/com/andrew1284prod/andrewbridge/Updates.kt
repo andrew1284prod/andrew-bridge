@@ -37,14 +37,14 @@ data class UpdateUiState(
     val error: String = ""
 )
 
-// "45-YOLO" / "v45-YOLO" -> 45. Unknown shapes -> 0.
+// "47-NSIG" / "v47-NSIG" -> 47. Unknown shapes -> 0.
 fun buildNumberOf(raw: String): Int =
     Regex("""^v?(\d+)""").find(raw.trim())?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
 
 fun currentAppVersionName(context: Context): String = try {
-    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "46-WIP"
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "47-NSIG"
 } catch (e: Exception) {
-    "46-WIP"
+    "47-NSIG"
 }
 
 fun isOnMeteredNetwork(context: Context): Boolean {

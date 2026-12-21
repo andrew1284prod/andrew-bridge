@@ -35,8 +35,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
 VERSION = 2
-APP_BUILD = 46
-APP_BUILD_NAME = "46-WIP"
+APP_BUILD = 47
+APP_BUILD_NAME = "47-NSIG"
 BEACON_PORT = 47474
 _BG_THREADS_STARTED = False
 
@@ -2322,6 +2322,207 @@ def stop_screen_stream() -> None:
         _stop_stream_locked()
 
 
+def _jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Width/height from JPEG markers, without decoding the frame."""
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 3 < len(data) + 1 and i + 1 < len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        if i + 3 >= len(data):
+            return None
+        seglen = (data[i + 2] << 8) | data[i + 3]
+        if marker in (0xC0, 0xC1, 0xC2):
+            if i + 8 >= len(data):
+                return None
+            height = (data[i + 5] << 8) | data[i + 6]
+            width = (data[i + 7] << 8) | data[i + 8]
+            return width, height
+        if seglen < 2:
+            return None
+        i += 2 + seglen
+    return None
+
+
+# --- Snapshot frame pump ----------------------------------------------------
+# One continuous capture loop feeding a latest-frame buffer; clients long-poll
+# with ?since=<seq>&wait=<ms>. Decouples capture from per-request subprocess
+# spawns and from client decode time, which is what caps the old per-request
+# path below ~30 fps. Backends: grim with adaptive -s scale (wlroots Wayland,
+# no per-frame ffmpeg), else per-frame ffmpeg x11grab (X11). If neither is
+# available the endpoint falls back to the old per-request capture.
+SNAPSHOT_COND = threading.Condition()
+SNAPSHOT_FRAME: bytes | None = None
+SNAPSHOT_SEQ = 0
+SNAPSHOT_PUMP_THREAD: threading.Thread | None = None
+SNAPSHOT_PUMP_ERROR = ""
+SNAPSHOT_TARGET_FPS = 10
+SNAPSHOT_MAX_WIDTH = 1280
+SNAPSHOT_QUALITY = 55
+SNAPSHOT_LAST_REQUEST_TS = 0.0
+
+
+def _snapshot_pump_available() -> bool:
+    if shutil.which("grim"):
+        return True
+    return bool(shutil.which("ffmpeg") and os.environ.get("DISPLAY"))
+
+
+def _capture_one_frame(source_width: int | None) -> tuple[bytes | None, int | None]:
+    with SNAPSHOT_COND:
+        max_width = SNAPSHOT_MAX_WIDTH
+        quality = SNAPSHOT_QUALITY
+    grim = shutil.which("grim")
+    if grim:
+        cmd = [grim, "-t", "jpeg", "-q", str(max(10, min(95, quality)))]
+        # grim -s below ~0.75 is measured ~5x slower (145ms vs 29ms per frame
+        # on wlroots) and a per-frame ffmpeg resize costs ~110ms of process
+        # spawns; below that ratio capture full-size and let the phone scale
+        # for display instead of stalling the pump.
+        if source_width and max_width > 0 and source_width > max_width:
+            factor = max_width / source_width
+            if factor >= 0.75:
+                cmd += ["-s", f"{factor:.3f}".rstrip("0").rstrip(".")]
+        cmd += ["-c", "-"]
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=10)
+        except Exception:
+            return None, source_width
+        if res.returncode != 0 or not res.stdout:
+            return None, source_width
+        detected = source_width
+        if detected is None:
+            dims = _jpeg_dimensions(res.stdout)
+            if dims:
+                detected = dims[0]
+        return res.stdout, detected
+    ffmpeg = shutil.which("ffmpeg")
+    display = os.environ.get("DISPLAY")
+    if ffmpeg and display:
+        q = max(2, min(31, int(31 - (quality * 0.28))))
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
+               "-f", "x11grab", "-i", display, "-frames:v", "1"]
+        if max_width > 0:
+            cmd += ["-vf", f"scale='min({max_width},iw)':-2"]
+        cmd += ["-q:v", str(q), "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"]
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=10)
+        except Exception:
+            return None, source_width
+        if res.returncode != 0 or not res.stdout:
+            return None, source_width
+        return res.stdout, source_width
+    return None, source_width
+
+
+def _snapshot_pump_loop() -> None:
+    global SNAPSHOT_FRAME, SNAPSHOT_SEQ, SNAPSHOT_PUMP_ERROR
+    source_width: int | None = None
+    failures = 0
+    while True:
+        with SNAPSHOT_COND:
+            fps = SNAPSHOT_TARGET_FPS
+            last_request = SNAPSHOT_LAST_REQUEST_TS
+        # Idle pause: stop burning capture CPU when no client polls for a while.
+        if last_request and time.monotonic() - last_request > 30:
+            time.sleep(0.5)
+            continue
+        interval = 1.0 / max(1, min(60, int(fps or 10)))
+        started = time.monotonic()
+        data, source_width = _capture_one_frame(source_width)
+        if data:
+            failures = 0
+            with SNAPSHOT_COND:
+                SNAPSHOT_FRAME = data
+                SNAPSHOT_SEQ += 1
+                SNAPSHOT_PUMP_ERROR = ""
+                SNAPSHOT_COND.notify_all()
+            wait_s = interval - (time.monotonic() - started)
+        else:
+            failures += 1
+            with SNAPSHOT_COND:
+                SNAPSHOT_PUMP_ERROR = "capture failed"
+            wait_s = min(0.5, max(interval, 0.1))
+        if wait_s > 0:
+            time.sleep(wait_s)
+
+
+def _ensure_snapshot_pump() -> bool:
+    global SNAPSHOT_PUMP_THREAD
+    with SNAPSHOT_COND:
+        if SNAPSHOT_PUMP_THREAD is not None and SNAPSHOT_PUMP_THREAD.is_alive():
+            return True
+        if not _snapshot_pump_available():
+            return False
+        SNAPSHOT_PUMP_THREAD = threading.Thread(target=_snapshot_pump_loop, daemon=True)
+        SNAPSHOT_PUMP_THREAD.start()
+        return True
+
+
+def _set_snapshot_params(fps: int | None, max_width: int, quality: int) -> None:
+    global SNAPSHOT_TARGET_FPS, SNAPSHOT_MAX_WIDTH, SNAPSHOT_QUALITY, SNAPSHOT_LAST_REQUEST_TS
+    with SNAPSHOT_COND:
+        if fps is not None:
+            SNAPSHOT_TARGET_FPS = max(1, min(60, int(fps)))
+        SNAPSHOT_MAX_WIDTH = int(max_width)
+        SNAPSHOT_QUALITY = max(10, min(95, int(quality)))
+        SNAPSHOT_LAST_REQUEST_TS = time.monotonic()
+
+
+def _latest_snapshot(since: int, wait_ms: int) -> tuple[int, bytes | None]:
+    deadline = time.monotonic() + max(0, int(wait_ms)) / 1000.0
+    with SNAPSHOT_COND:
+        while SNAPSHOT_FRAME is not None and SNAPSHOT_SEQ == since or SNAPSHOT_FRAME is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            SNAPSHOT_COND.wait(timeout=remaining)
+        if SNAPSHOT_FRAME is None or SNAPSHOT_SEQ == since:
+            return SNAPSHOT_SEQ, None
+        return SNAPSHOT_SEQ, SNAPSHOT_FRAME
+
+
+# --- PC audio alongside the screen (experimental, toggle in the app) -------
+# Captures the default sink's monitor source via ffmpeg's pulse input
+# (PulseAudio / PipeWire-pulse on most distros) and streams raw PCM s16le
+# (44100 Hz stereo, no container) to the single connected client, which
+# plays it through AudioTrack. MediaPlayer rejected container-less AAC
+# streams in practice; raw PCM needs no sniffing. Stops when that client
+# disconnects. No A/V sync: the phone shows snapshot frames, this is
+# ambient sound next to them.
+AUDIO_LOCK = threading.Lock()
+AUDIO_PROC: subprocess.Popen | None = None
+
+
+def _default_monitor_source() -> str:
+    pactl = shutil.which("pactl")
+    if pactl:
+        try:
+            res = subprocess.run([pactl, "get-default-sink"], capture_output=True, text=True, timeout=3)
+            sink = res.stdout.strip()
+            if res.returncode == 0 and sink:
+                return f"{sink}.monitor"
+        except Exception:
+            pass
+    return "@DEFAULT_MONITOR@"
+
+
+def _ffmpeg_has_pulse() -> bool:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return False
+    try:
+        res = subprocess.run([ffmpeg, "-hide_banner", "-devices"], capture_output=True, text=True, timeout=5)
+        return " pulse " in f" {res.stdout} "
+    except Exception:
+        return False
+
+
 def screen_stream_status() -> dict:
     with STREAM_LOCK:
         running = STREAM_PROC is not None and STREAM_PROC.poll() is None
@@ -2681,7 +2882,17 @@ class Handler(BaseHTTPRequestHandler):
                     wait_sec = 0.0
                 self.send_json(read_terminal_output(session, after, wait_sec))
             elif route == "/api/screen/status":
-                self.send_json({"ok": True, "stream": screen_stream_status()})
+                with SNAPSHOT_COND:
+                    pump_info = {
+                        "running": SNAPSHOT_PUMP_THREAD is not None and SNAPSHOT_PUMP_THREAD.is_alive(),
+                        "seq": SNAPSHOT_SEQ,
+                        "targetFps": SNAPSHOT_TARGET_FPS,
+                        "maxWidth": SNAPSHOT_MAX_WIDTH,
+                        "quality": SNAPSHOT_QUALITY,
+                        "available": _snapshot_pump_available(),
+                        "error": SNAPSHOT_PUMP_ERROR,
+                    }
+                self.send_json({"ok": True, "stream": screen_stream_status(), "snapshotPump": pump_info})
             elif route == "/api/screen/snapshot":
                 # Lightweight preview frame for mobile app (single frame). Real stream is /api/screen/stream.
                 try:
@@ -2692,10 +2903,46 @@ class Handler(BaseHTTPRequestHandler):
                     max_width = int((query.get("maxWidth") or ["1280"])[0])
                 except Exception:
                     max_width = 1280
+                # Frame-pump path: continuous capture + long-poll by sequence.
+                # ?since=<seq>&wait=<ms>&fps=<1..60>; old clients without since
+                # get the latest pumped frame (waiting briefly for the first).
+                try:
+                    since = int((query.get("since") or ["-1"])[0])
+                except Exception:
+                    since = -1
+                try:
+                    wait_ms = max(0, min(2000, int((query.get("wait") or ["0"])[0])))
+                except Exception:
+                    wait_ms = 0
+                fps_param: int | None = None
+                try:
+                    raw_fps = (query.get("fps") or [None])[0]
+                    if raw_fps is not None:
+                        fps_param = int(raw_fps)
+                except Exception:
+                    fps_param = None
+                _set_snapshot_params(fps_param, max_width, quality)
+                if _ensure_snapshot_pump():
+                    eff_wait = wait_ms if since >= 0 else max(wait_ms, 800)
+                    seq_now, frame = _latest_snapshot(since, eff_wait)
+                    if frame is None:
+                        self.send_response(204)
+                        self.send_header("X-Frame-Seq", str(seq_now))
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("X-Frame-Seq", str(seq_now))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(frame)))
+                    self.end_headers()
+                    self.wfile.write(frame)
+                    return
                 grim = shutil.which("grim")
                 ffmpeg = shutil.which("ffmpeg")
                 if not grim:
-                    self.send_json({"error": "grim not installed"}, 500)
+                    self.send_json({"error": "no screen capture backend (need grim or ffmpeg+X11)"}, 500)
                     return
                 cmd = [grim, "-t", "jpeg", "-q", str(max(10, min(95, quality))), "-c", "-"]
                 res = subprocess.run(cmd, capture_output=True, timeout=15)
@@ -2703,7 +2950,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": (res.stderr or b"").decode("utf-8", errors="replace").strip()[-200:] or "grim failed"}, 500)
                     return
                 data = res.stdout
-                if max_width > 0 and ffmpeg:
+                # Skip the ffmpeg decode/resize/re-encode when the grim frame
+                # is already no wider than requested (or width is unknown-safe
+                # small); unknown dimensions still go through ffmpeg as before.
+                dims = _jpeg_dimensions(data)
+                already_fits = dims is not None and dims[0] <= max_width
+                if max_width > 0 and ffmpeg and not already_fits:
                     try:
                         q = max(2, min(31, int(31 - (quality * 0.28))))
                         r = subprocess.run(
@@ -2722,6 +2974,76 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+            elif route == "/api/screen/audio":
+                # Experimental: PC system audio (default sink monitor) as raw
+                # PCM s16le 44100 Hz stereo for the phone's sound toggle.
+                global AUDIO_PROC
+                ffmpeg = shutil.which("ffmpeg")
+                if not ffmpeg or not _ffmpeg_has_pulse():
+                    self.send_json({"error": "ffmpeg pulse audio input unavailable"}, 500)
+                    return
+                with AUDIO_LOCK:
+                    if AUDIO_PROC is not None and AUDIO_PROC.poll() is None:
+                        self.send_json({"error": "audio already streaming to another client"}, 409)
+                        return
+                    source = _default_monitor_source()
+                    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
+                           "-f", "pulse", "-i", source, "-vn",
+                           "-ac", "2", "-ar", "44100",
+                           "-acodec", "pcm_s16le", "-f", "s16le", "pipe:1"]
+                    try:
+                        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    except Exception as exc:
+                        self.send_json({"error": f"audio capture start failed: {exc}"}, 500)
+                        return
+                    AUDIO_PROC = proc
+                # Drain stderr in the background (bounded tail) so a chatty
+                # ffmpeg can neither stall on a full pipe nor lose its error.
+                err_tail: list[bytes] = []
+                def _drain_stderr() -> None:
+                    try:
+                        if proc.stderr:
+                            for line in iter(proc.stderr.readline, b""):
+                                err_tail.append(line)
+                                del err_tail[:-5]
+                    except Exception:
+                        pass
+                threading.Thread(target=_drain_stderr, daemon=True).start()
+                # Preflight: fail fast with JSON if capture dies immediately
+                # (no pulse server / no monitor source) instead of hanging
+                # the player's prepare on an empty stream.
+                time.sleep(0.25)
+                if proc.poll() is not None:
+                    err = b"".join(err_tail).decode("utf-8", errors="replace").strip()[-300:]
+                    with AUDIO_LOCK:
+                        if AUDIO_PROC is proc:
+                            AUDIO_PROC = None
+                    self.send_json({"error": err or "audio capture exited immediately"}, 500)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/L16; rate=44100; channels=2")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    while True:
+                        if not proc.stdout:
+                            break
+                        read_chunk = getattr(proc.stdout, "read1", proc.stdout.read)
+                        chunk = read_chunk(4096)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    with AUDIO_LOCK:
+                        if AUDIO_PROC is proc:
+                            AUDIO_PROC = None
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
             elif route == "/api/screen/stream":
                 # Serve the currently running ffmpeg-managed stream (started from TUI).
                 with STREAM_LOCK:
@@ -2884,7 +3206,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(OUTBOX) > 50:
                     del OUTBOX[: len(OUTBOX) - 50]
             self.send_json({"ok": True, "id": msg_id})
-        elif route in ("/api/delete", "/api/rename", "/api/write"):
+        elif route in ("/api/delete", "/api/rename", "/api/write", "/api/move"):
             source = str(data.get("source", "inbox"))
             if source != "inbox":
                 self.send_json({"error": "only the phone folder is writable"}, 403)
@@ -2905,6 +3227,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if not target.exists():
                 self.send_json({"error": "not found"}, 404)
+                return
+            if route == "/api/move":
+                dest_dir = safe_path(INBOX_DIR, str(data.get("toDir", "")))
+                if not dest_dir.is_dir():
+                    self.send_json({"error": "destination is not a folder"}, 400)
+                    return
+                if target.is_dir():
+                    try:
+                        dest_dir.resolve().relative_to(target.resolve())
+                    except ValueError:
+                        pass
+                    else:
+                        self.send_json({"error": "cannot move a folder into itself"}, 400)
+                        return
+                dest = dest_dir / target.name
+                if dest.exists():
+                    self.send_json({"error": "already exists"}, 409)
+                    return
+                target.rename(dest)
+                self.send_json({"ok": True, "path": dest.relative_to(INBOX_DIR.resolve()).as_posix()})
                 return
             if route == "/api/delete":
                 if target.is_dir():
@@ -3195,7 +3537,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._require_auth(route):
             return
         try:
-            if route in ("/api/notify", "/api/push", "/api/clipboard", "/api/delete", "/api/rename", "/api/write", "/api/media", "/api/media/volume", "/api/power", "/api/launch", "/api/exec", "/api/notes", "/api/notes/delete", "/api/notes/duplicate", "/api/notes/attachments/delete", "/api/apks/delete", "/api/files/mkdir", "/api/terminal/sessions", "/api/terminal/input", "/api/terminal/resize", "/api/terminal/close", "/api/input/mouse", "/api/input/key", "/api/input/gamepad"):
+            if route in ("/api/notify", "/api/push", "/api/clipboard", "/api/delete", "/api/rename", "/api/write", "/api/move", "/api/media", "/api/media/volume", "/api/power", "/api/launch", "/api/exec", "/api/notes", "/api/notes/delete", "/api/notes/duplicate", "/api/notes/attachments/delete", "/api/apks/delete", "/api/files/mkdir", "/api/terminal/sessions", "/api/terminal/input", "/api/terminal/resize", "/api/terminal/close", "/api/input/mouse", "/api/input/key", "/api/input/gamepad"):
                 self.handle_json_route(route)
                 return
             if route == "/api/notes/attachments/upload":

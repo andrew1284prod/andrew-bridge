@@ -17,6 +17,7 @@ Every edit autosaves to that config immediately.
 import hashlib
 import json
 import locale
+import re
 import os
 import shutil
 import socket
@@ -53,8 +54,14 @@ from textual.widgets import (
     TextArea,
 )
 
-VERSION = "46-WIP"
+VERSION = "47-NSIG"
 BUILD_NUMBER, _, BUILD_SUFFIX = VERSION.partition("-")
+
+
+def build_number_of(tag: str) -> int:
+    """Leading build integer of a version/tag string ("47-NSIG"/"v47-NSIG" -> 47)."""
+    m = re.match(r"v?(\d+)", str(tag).strip())
+    return int(m.group(1)) if m else 0
 
 
 def sha256_hex(text: str) -> str:
@@ -845,11 +852,8 @@ class BridgeTuiApp(App):
                 tag = str(data.get("tag_name") or "")
                 name = str(data.get("name") or tag)
                 body = str(data.get("body") or "")
-                # crude build parse: leading number
-                import re as _re
-                m = _re.match(r"v?(\d+)", tag)
-                latest_build = int(m.group(1)) if m else 0
-                current = BUILD_NUMBER
+                latest_build = build_number_of(tag)
+                current = build_number_of(VERSION)
                 if latest_build > current:
                     msg = self.t(f"Доступно обновление: {name} ({tag})", f"Update available: {name} ({tag})")
                 elif latest_build == current and latest_build != 0:

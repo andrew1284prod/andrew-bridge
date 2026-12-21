@@ -83,6 +83,117 @@
             android:name=".ClipboardActionReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".BridgeWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_bridge_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_bridge_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BridgeMiniWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_bridge_mini_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_bridge_mini_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BridgeNowPlayingWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_now_playing_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_now_playing_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BridgeMonitorWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_monitor_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_monitor_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BridgeClipboardWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_clipboard_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_clipboard_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BridgeCustomWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_custom_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_custom_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BridgeCustom6WidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_custom6_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_custom6_info" />
+        </receiver>
+
+        <service
+            android:name=".TransferService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Uploads and downloads files between the user's phone and the user's own PC on the local network in the background, with transfer progress" />
+        </service>
+
+        <service
+            android:name=".BridgeWidgetTickerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Refreshes the user's home-screen Andrew's Bridge widgets from the user's own PC on the local network every second while widgets are placed" />
+        </service>
+
+        <activity
+            android:name=".BridgeWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_custom_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

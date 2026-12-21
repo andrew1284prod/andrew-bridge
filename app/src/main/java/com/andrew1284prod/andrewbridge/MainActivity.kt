@@ -9,9 +9,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         BridgeLog.init(applicationContext)
         BridgeLog.i("MainActivity", "onCreate savedInstanceState=${savedInstanceState != null}")
+        BridgeWidgets.updateAll(applicationContext)
+        if (BridgeWidgets.hasAnyWidget(applicationContext)) {
+            BridgeWidgetTickerService.start(applicationContext)
+        }
         handleShareIntent(intent)
+        val initialScreen = intent.getStringExtra("bridge_screen")?.let {
+            runCatching { BridgeScreen.valueOf(it) }.getOrNull()
+        } ?: BridgeScreen.HOME
         setContent {
-            AndrewBridgeApp()
+            AndrewBridgeApp(initialScreen = initialScreen)
         }
     }
 

@@ -141,6 +141,36 @@ class PcClient(val baseUrl: String, private val authHash: String = "") {
     fun screenSnapshot(quality: Int = 55, maxWidth: Int = 1280): ByteArray =
         getBytes("api/screen/snapshot", "quality" to quality.toString(), "maxWidth" to maxWidth.toString())
 
+    // Long-poll one pumped frame: the server holds the request until a frame
+    // newer than `since` is captured (or waitMs elapses -> 204/null bytes).
+    // Older servers ignore the params and just return a fresh frame per call.
+    fun screenFrame(
+        since: Long,
+        waitMs: Int,
+        fps: Int,
+        quality: Int = 55,
+        maxWidth: Int = 1280
+    ): Pair<Long, ByteArray?> {
+        val request = applyAuth(
+            Request.Builder().url(
+                buildUrl(
+                    "api/screen/snapshot",
+                    "since" to since.toString(),
+                    "wait" to waitMs.toString(),
+                    "fps" to fps.toString(),
+                    "quality" to quality.toString(),
+                    "maxWidth" to maxWidth.toString()
+                )
+            )
+        ).get().build()
+        HTTP.newCall(request).execute().use { response ->
+            val seq = response.header("X-Frame-Seq")?.toLongOrNull() ?: since
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val bytes = response.body?.bytes()
+            return seq to bytes?.takeIf { it.isNotEmpty() }
+        }
+    }
+
     fun mouseMove(dx: Int, dy: Int, smoothMs: Int = 0) {
         val obj = JSONObject()
         obj.put("action", "move")
@@ -711,6 +741,22 @@ class PcClient(val baseUrl: String, private val authHash: String = "") {
         obj.put("source", source)
         obj.put("path", path)
         postJson("api/delete", obj)
+    }
+
+    fun createFolder(source: String, path: String, name: String) {
+        val obj = JSONObject()
+        obj.put("source", source)
+        obj.put("path", path)
+        obj.put("name", name)
+        postJson("api/files/mkdir", obj)
+    }
+
+    fun moveRemote(source: String, path: String, toDir: String): String {
+        val obj = JSONObject()
+        obj.put("source", source)
+        obj.put("path", path)
+        obj.put("toDir", toDir)
+        return postJson("api/move", obj).optString("path", path)
     }
 
     fun renameRemote(source: String, path: String, newName: String): String {

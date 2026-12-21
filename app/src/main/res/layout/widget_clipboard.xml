@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <TextView
+        android:id="@+id/widget_open_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/widget_clipboard_name"
+        android:textColor="#FFEDEDF5"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="@string/widget_no_pc"
+        android:textColor="#FFB9B9CC"
+        android:textSize="11sp" />
+
+    <TextView
+        android:id="@+id/widget_btn_clipboard"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/widget_btn_primary_bg"
+        android:gravity="center"
+        android:text="@string/widget_clipboard"
+        android:textColor="#FF1D1038"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_btn_clip_phone"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/widget_btn_bg"
+        android:gravity="center"
+        android:text="@string/widget_clip_phone_to_pc"
+        android:textColor="#FFEDEDF5"
+        android:textSize="12sp" />
+</LinearLayout>
