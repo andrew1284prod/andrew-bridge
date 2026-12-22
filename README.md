@@ -1,13 +1,15 @@
 <div align="center">
 
+<p><strong>English</strong> | <a href="README.ru.md">Русский</a></p>
+
 <img src="server/assets/andrew-bridge-logo.svg" alt="Andrew's Bridge" width="128">
 
 # Andrew's Bridge
 
-**Телефон и ПК в одной локальной сети:** файлы, уведомления, буфер обмена,
-заметки, терминал, медиа, экран ПК с мышью и клавиатурой, быстрые
-действия и виртуальный геймпад — всё управляется с телефона,
-сервер живёт на ПК.
+**Your phone and your PC on one local network:** files, notifications,
+clipboard, notes, terminal, media, PC screen with mouse and keyboard,
+quick actions and a virtual gamepad — everything is controlled from
+the phone, the server lives on the PC.
 
 [![Latest release](https://img.shields.io/github/v/release/andrew1284prod/andrew-bridge?label=release)](https://github.com/andrew1284prod/andrew-bridge/releases)
 [![Android](https://img.shields.io/badge/Android-API%2029%2B-green)](#)
@@ -17,314 +19,317 @@
 
 </div>
 
-> 🇷🇺 Основной текст — на русском. Коротко по-английски: *Andrew's Bridge lets an
-> Android phone control a Linux PC over the local network — shared files,
-> notifications, clipboard, notes, a terminal, media controls, a remote
-> PC-screen view with mouse/keyboard, quick actions and a virtual gamepad
-> (via `/dev/uinput`). The PC side is a Python server with a Textual TUI.*
+> 🇬🇧 The main text is in English. The Russian version is
+> [README.ru.md](README.ru.md). Коротко по-русски: *Andrew's Bridge позволяет
+> Android-телефону управлять Linux-ПК по локальной сети — файлы,
+> уведомления, буфер обмена, заметки, терминал, медиа, экран ПК с мышью
+> и клавиатурой, быстрые действия и виртуальный геймпад. Сервер на ПК —
+> Python с Textual TUI.*
 
-## Возможности
+## Features
 
-- **Файлы** — две папки: присланное с телефона (`inbox`) и общее с ПК
-  (`shared`). Превью картинок/видео, скачивание, для папки телефона —
-  добавление (несколько файлов за раз, в фон), создание папок,
-  переименование, удаление и правка текстовых файлов. Счётчики
-  файлов на корневом экране и листинг перечитываются при входе
-  в Файлы и по завершении передач/удалений. Перемещение между
-  папками — из просмотрщика файла, карточки папки и пачечного
-  выбора (диалог выбора папки по дереву; только папка телефона).
-  Долгое нажатие включает выбор файлов: пачечное скачивание и
-  (в папке телефона) пачечное удаление с подтверждением. Загрузка
-  на ПК — мультивыбором в пикере, файлами в фоне: очередь передач
-  в foreground-службе с прогрессом в уведомлении и панелью «Передачи»
-  в экране файлов (туда же падают пачечные скачивания в Загрузки
-  телефона). Системное «Поделиться» → Andrew's Bridge: шареные из
-  других приложений файлы при подключённом ПК уезжают на ПК
-  (без очереди/прогресса — база).
-- **APK с ПК** — телефон видит APK из папки сервера, сравнивает версии с
-  установленными и предлагает установить/обновить/удалить; для уже
-  установленной той же версии есть «Переустановить».
-- **Уведомления и буфер обмена** — уведомления телефона всплывают на ПК,
-  на телефон можно пушить с ПК. Буфер — отдельной секцией: превью первых
-  100 символов с обеих сторон, ручная отправка в обе стороны. Автосинхронизация
-  только одна — ПК → телефон (Android не даёт надёжно читать буфер телефона
-  в фоне): «Выкл» / «Спрашивать» (тихое уведомление «Применить»/«Пропустить») /
-  «Вкл» (сразу).
-- **Заметки** — список с поиском, тегами, закреплением, архивом,
-  дублированием и вложениями (фото/файлы до 50 МБ), редактируются и с телефона,
-  и из TUI на ПК.
-- **Экран ПК (Remote-Screen)** — превью экрана снимками (`grim` с курсором
-  в кадре + `ffmpeg`-масштаб/сжатие на сервере; если кадр уже не шире
-  запрошенного, ffmpeg пропускается) в закреплённом окне-тачпаде вверху
-  секции: окно само не двигается и не уезжает скроллом, а ведение по нему
-  пальцем двигает мышь ПК, тап = ЛКМ. Высоту окна можно менять
-  кнопками −/+ (S/M/L) или развернуть на ~62% экрана кнопкой ⛶,
-  выбор сохраняется; в ландшафтной ориентации раскладка становится
-  двухпанельной — окно слева на всю высоту, управление справа.
-  По кнопке «Звук с ПК» (экспериментально) рядом
-  со снимками идёт системный звук ПК сырым PCM с монитора
-  дефолтного выхода (ffmpeg pulse → AudioTrack на телефоне;
-  один клиент, без A/V-синхронизации),
-  а кнопка «Кадр на телефон» сохраняет текущий кадр в
-  `Pictures/AndrewBridge`. Плюс зажатие ЛКМ/ПКМ с ведением
-  мыши и скролл — движение уходит на ПК 20 раз в секунду со сглаживанием.
-  Полноценная экранная клавиатура (буквы, цифры, F1–F12, стрелки, навигация)
-  с переключателем EN/RU: в русской стилистике буквы подписаны по-русски,
-  на ПК уходит та же физическая клавиша (печатный символ решает раскладка ПК).
-  `Ctrl`/`Alt`/`Shift`/`Super` — тап = зажать/отпустить для сочетаний,
-  остальные — пресс/удержание через виртуальную uinput-клавиатуру на ПК.
-  FPS (1–30; 30 — тестовый режим: сервер держит непрерывный насос
-  кадров — один захват в буфер последнего кадра, телефон long-poll'ит
-  следующий по порядковому номеру; grim с адаптивным `-s` на wlroots
-  или ffmpeg x11grab на X11, реальный FPS упирается в захват+JPEG),
-  качество и ширина настраиваются и сохраняются; неизменённые кадры
-  не декодируются заново. Открывается кнопкой «Remote-Screen» из
-  «Управление», в боковом меню её нет. Это покадровый опрос снимков,
-  а не видеопоток; белая точка поверх кадра — локальная оценка,
-  настоящий курсор рисуется в самом снимке.
-- **Виджеты на главный экран (Material 3)** — семь штук: полный
-  (медиа + «Буфер с ПК»), мини (Play/Pause), «Сейчас играет» (трек ПК
-  + транспорт), «Мониторинг ПК» (CPU/RAM/свободное место), «Буфер
-  обмена» (в обе стороны) и **Custom** в двух размерах — растягиваемые
-  виджеты на 4 блока (2×2) и на 6 блоков (3×2); на каждый блок в
-  настройке виджета выбирается фича приложения (открыть
-  Файлы/Экран/Терминал/…, медиа, буфер, сон ПК, инфо-блоки
-  мониторинга/трека/диска/статуса). Работают без открытия
-  приложения по сохранённому подключению; результат пишется в статус
-  виджета, инфо-блоки показывают последние загруженные данные из кэша.
-  Пока виджеты стоят на экране, foreground-тикер обновляет их каждую
-  секунду (свежие данные с ПК — одним запросом за раз, пуш в виджет —
-  только при изменившихся данных) и глушится при удалении последнего.
-- **Быстрые действия и приложения с ПК** — в начале «Управление»
-  (сворачивается кнопкой «Скрыть шорткаты»): свои кнопки — открыть
-  приложение (выбор из полного списка ПК), сочетание клавиш или команда
-  в терминале. Там же топ-10 самых запускаемых приложений ПК за сегодня
-  (сервер считает запуски по дате, список собирает из `.desktop` —
-  не только niri) и кнопка «Remote-Screen».
-- **Управление ПК** — питание (выключение/перезагрузка/сон), медиа
-  (MPRIS-плееры и PlayListPlayer: трек, позиция, громкость), мониторинг
-  системы (CPU/RAM/диск/температуры/сеть).
-- **Геймпад** — полноэкранный геймпад телефона, пресеты раскладки, редактор
-  кнопок и ремаппинг, виртуальный контроллер на ПК через `/dev/uinput`,
-  вибрация из игр обратно на телефон.
-- **Терминал** — настоящие PTY-сессии shell на ПК (несколько сессий, ввод,
-  быстрые клавиши), выполняются под пользователем владельца.
-- **Фоновая служба** — перезапуск после перезагрузки телефона, опрос
-  уведомлений в фоне. Автоподключение настраивается отдельно для каждого ПК
-  тумблером на главном экране (по UDP-beacon, даже если сменился IP), там же
-  кнопка «Отключиться от этого ПК». Боковое меню без подключения к ПК
-  отключено (нет ни бургера, ни свайпа) и скроллится, если секций много.
-- **Диагностика и логи** — тумблер в настройках: подробные логи пишутся
-  в `Downloads/andrew's bridge/YYYY-MM-DD.log` (один файл за день),
-  крэши — всегда, даже при выключенном дебаге. Покрыты навигация,
-  подключение, обновления, буфер, уведомления и синхронизация.
-- **Язык и внешний вид** — интерфейс телефона и TUI: русский/английский;
-  на телефоне язык переключается мини-кнопкой рядом с иконкой темы в шапке,
-  по умолчанию — язык системы. Смена темы/языка идёт медленным
-  snapshot-переходом с опциональным motion blur («Настройки → Интерфейс»,
-  по умолчанию включён); повторный тап не сбрасывает анимацию, а стартует
-  новую поверх текущего кадра.
-- **Обновления приложения** — раздел «Обновления» рядом с Credits (всегда
-  предпоследний, двигать нельзя, скрыть можно): при запуске приложение
-  сверяется с последним GitHub-релизом, о доступном билде предупреждает
-  значок «!», обновление скачивается и ставится прямо из приложения,
-  тело релиза рендерится markdown-разметкой. Проверка отключается
-  в настройках (есть режим «только Wi-Fi»). Там же видна версия
-  подключённого сервера и их совместимость. На ПК аналогичная проверка
-  живёт во вкладке «Обновления» TUI.
+- **Files** — two folders: what the phone sent (`inbox`) and what the PC
+  shares (`shared`). Photo/video previews, downloads, and for the phone
+  folder: adding (multiple files at once, in the background), creating
+  folders, renaming, deleting and editing text files. File counts on the
+  root screen and the listing are re-read from the server when entering
+  Files and after transfers/deletions. Long-press selects files: batch
+  download and (in the phone folder) batch delete with confirmation.
+  Moving between folders is available from the file viewer, a folder
+  card and the selection bar (folder picker dialog; phone folder only).
+  Uploads to the PC are multi-pick and run in the background: a transfer
+  queue in a foreground service with progress in the notification and a
+  "Transfers" panel on the Files screen (batch downloads into phone
+  Downloads run through the same queue). System "Share → Andrew's
+  Bridge": files shared from other apps go to the PC when connected
+  (no queue/progress — the basics).
+- **APKs from the PC** — the phone sees APKs from the server folder,
+  compares their versions with installed ones and offers
+  install/update/delete; an already-installed same version gets
+  "Reinstall".
+- **Notifications and clipboard** — phone notifications pop up on the PC,
+  PC messages can be pushed to the phone. The clipboard has its own
+  section: 100-char previews on both sides, manual send in both
+  directions. Auto-sync is one-way only — PC → phone (Android does not
+  reliably allow reading the phone clipboard in the background):
+  "Off" / "Ask" (silent notification with Apply/Skip) / "On" (immediately).
+- **Notes** — list with search, tags, pinning, archive, duplication and
+  attachments (photos/files up to 50 MB), editable from both the phone
+  and the desktop TUI.
+- **PC screen (Remote-Screen)** — a snapshot preview (`grim` with the
+  cursor in frame + `ffmpeg` scaling/compression on the server; when the
+  frame is already no wider than requested, ffmpeg is skipped) in a
+  pinned touchpad window at the top of the section: the window itself
+  never moves or scrolls away, dragging on it moves the PC mouse, tap =
+  LMB. Window height cycles with −/+ (S/M/L) or goes fullscreen at ~62%
+  of screen height with ⛶, and the choice is saved; in landscape
+  orientation the layout becomes two-pane — window on the left at full
+  height, controls on the right. The "PC sound" toggle (experimental)
+  streams PC system audio alongside the snapshots as raw PCM from the
+  default output monitor (ffmpeg pulse → AudioTrack on the phone; one
+  client, no A/V sync), and "Save frame" stores the current frame into
+  `Pictures/AndrewBridge`. Plus hold LMB/RMB and drag, scroll — mouse
+  movement goes to the PC 20 times a second with smoothing. A full
+  on-screen keyboard (letters, digits, F1–F12, arrows, navigation) with
+  an EN/RU label toggle: in Russian style the labels are Cyrillic, the
+  same physical key is sent to the PC (the printed character follows the
+  PC layout). `Ctrl`/`Alt`/`Shift`/`Super` — tap to hold/release for
+  combos, other keys are real press/hold via a virtual uinput keyboard
+  on the PC. FPS (1–30; 30 is a test mode: the server runs a continuous
+  frame pump — one capture into a latest-frame buffer, the phone
+  long-polls the next frame by sequence number; grim with adaptive `-s`
+  on wlroots or ffmpeg x11grab on X11, real FPS is capture+JPEG-bound),
+  quality and width are tunable and saved; unchanged frames are not
+  re-decoded. Opened via the "Remote-Screen" button in Control; it is
+  not in the side menu. This is frame polling, not a video stream; the
+  white dot over the frame is a local estimate, the real cursor is drawn
+  in the snapshot itself.
+- **Home-screen widgets (Material 3)** — seven of them: full (media +
+  "Clipboard from PC"), mini (Play/Pause), "Now playing" (PC track +
+  transport), "PC monitor" (CPU/RAM/free disk), "Clipboard" (both
+  directions) and **Custom** in two sizes — resizable widgets with 4
+  blocks (2×2) and 6 blocks (3×2); each block picks an app feature in
+  the widget's configure screen (open Files/Screen/Terminal/…, media,
+  clipboard, Sleep PC, info blocks for monitor/track/disk/status).
+  They work without opening the app, from the saved connection; results
+  land in the widget status line, info blocks show the last fetched
+  data from cache. While widgets sit on the home screen, a foreground
+  ticker refreshes them every second (fresh PC data — one flight at a
+  time, widgets re-pushed only when data changed) and stops itself when
+  the last widget is removed.
+- **Quick actions and PC apps** — at the top of "Control" (collapsible
+  via "Hide shortcuts"): your own buttons — launch an app (picked from
+  the full PC app list), a key combo or a terminal command. There too:
+  the top-10 most-launched PC apps today (the server counts launches by
+  date and discovers apps from `.desktop` files — not niri-only) and the
+  "Remote-Screen" button.
+- **PC control** — power (shutdown/reboot/sleep), media (MPRIS players
+  and PlayListPlayer: track, position, volume), system monitoring
+  (CPU/RAM/disk/temperatures/network).
+- **Gamepad** — a fullscreen phone gamepad, layout presets, a button
+  editor and remapping, a virtual controller on the PC via
+  `/dev/uinput`, rumble from games back to the phone.
+- **Terminal** — real PTY shell sessions on the PC (multiple sessions,
+  input, quick keys), running as the PC owner.
+- **Background service** — restart after phone reboot, notification
+  polling in the background. Autoconnect is configured per PC with a
+  toggle on the home screen (via UDP beacon, even if the IP changed),
+  with a "Disconnect from this PC" button there. The side drawer is
+  disabled while not connected to a PC (no burger, no swipe) and
+  scrolls when there are many sections.
+- **Diagnostics and logs** — a toggle in settings: detailed logs go to
+  `Downloads/andrew's bridge/YYYY-MM-DD.log` (one file per day), crashes
+  always — even with debug logging off. Navigation, connection, updates,
+  clipboard, notifications and sync are covered.
+- **Language and appearance** — phone and TUI UI in Russian/English; on
+  the phone the language switches with a mini button next to the theme
+  icon in the header, defaulting to the system language. Theme/language
+  changes use a slower snapshot transition with optional motion blur
+  ("Settings → Interface", on by default); tapping again mid-transition
+  starts a fresh transition over the current frame instead of resetting.
+- **App updates** — an "Updates" section next to Credits (always
+  second-to-last, cannot be moved, can be hidden): at launch the app
+  checks the latest GitHub release, a "!" badge announces a newer build,
+  the update downloads and installs from inside the app, and the release
+  body renders as markdown. The check can be disabled in settings
+  (Wi-Fi-only mode included). The connected server's version and
+  compatibility are in there too. The PC has the same check in the TUI
+  "Updates" tab.
 
-## Быстрый старт
+## Quick start
 
-Телефон и ПК должны быть в одной сети (один роутер или хотспот телефона).
+Phone and PC must be on the same network (one router or a phone hotspot).
 
-### 1. Сервер на ПК (Linux)
+### 1. Server on the PC (Linux)
 
-**Вариант A — установщик одним файлом (рекомендуется).** Скачай
-`AndrewsBridge-x86_64.AppImage` из [последнего релиза](https://github.com/andrew1284prod/andrew-bridge/releases):
+**Option A — single-file installer (recommended).** Download
+`AndrewsBridge-x86_64.AppImage` from the [latest release](https://github.com/andrew1284prod/andrew-bridge/releases):
 
 ```sh
 chmod +x AndrewsBridge-x86_64.AppImage
-./AndrewsBridge-x86_64.AppImage   # запустится установщик
+./AndrewsBridge-x86_64.AppImage   # the installer launches
 ```
 
-AppImage — это установщик, а не само приложение: он ставит приложение для
-текущего пользователя (без sudo) или системно в `/opt` (с sudo), либо
-переустанавливает/удаляет уже установленное. Внутри — standalone Python с
-вшитым Textual, системный Python не нужен. После установки AppImage можно
-удалять.
+The AppImage is an installer, not the app itself: it installs the app for
+the current user (no sudo) or system-wide into `/opt` (with sudo), and can
+reinstall/remove it. Inside is a standalone Python with Textual baked in —
+no system Python needed. The AppImage can be deleted after installation.
 
-**Вариант B — из исходников:**
+**Option B — from sources:**
 
 ```sh
 git clone https://github.com/andrew1284prod/andrew-bridge.git
 cd andrew-bridge
 packaging/linux/install.sh
-andrew-bridge   # или пункт «Andrew's Bridge» в меню приложений
+andrew-bridge   # or the "Andrew's Bridge" entry in the app menu
 ```
 
-Нужны только `python3 >= 3.10` и `pip`. Код ставится в
-`~/.local/share/andrew-bridge`, Textual — в venv внутри папки установки,
-системные пакеты не трогаются, sudo не нужен. Удаление:
-`packaging/linux/uninstall.sh` (данные пользователя при этом сохраняются;
-полная чистка — с флагом `--purge-data`).
+Only `python3 >= 3.10` and `pip` are needed. Code lands in
+`~/.local/share/andrew-bridge`, Textual into a venv inside the install
+folder, no system packages touched, no sudo. Removal:
+`packaging/linux/uninstall.sh` (user data kept; `--purge-data` for a full
+wipe).
 
-### 2. Приложение на телефон (Android)
+### 2. App on the phone (Android)
 
-Скачай APK из последнего релиза и установи (понадобится разрешить установку
-из неизвестных источников для браузера/файлового менеджера). Там же, на
-экране телефона, разреши доступ к уведомлениям, если нужны уведомления
-телефона на ПК.
+Download the APK from the latest release and install it (allow installs
+from unknown sources for your browser/file manager). On the phone screen,
+allow notification access if you want phone notifications on the PC.
 
-### 3. Подключение
+### 3. Connecting
 
-Запусти TUI на ПК (вкладка «Сервер»): ник, необязательный пароль (хранится
-только SHA256-хэш), порт `8787`. Телефон находит сервер по UDP-beacon и
-подключается по нику — даже если у ПК сменился IP.
+Launch the TUI on the PC ("Server" tab): nickname, optional password
+(stored only as a SHA256 hash), port `8787`. The phone finds the server
+via UDP beacon and connects by nickname — even if the PC's IP changed.
 
-Все данные приложения (конфиг, заметки, папки `apks/shared/inbox`) лежат в
-`andrewsbridgedata` внутри папки установки —
-по умолчанию `~/.local/share/andrew-bridge/andrewsbridgedata`
-(переопределение: `ANDREWS_BRIDGE_DATA` или `--data-dir`).
+All app data (config, notes, `apks/shared/inbox` folders) lives in
+`andrewsbridgedata` inside the install folder — by default
+`~/.local/share/andrew-bridge/andrewsbridgedata`
+(override: `ANDREWS_BRIDGE_DATA` or `--data-dir`).
 
-## Сборка из исходников
+## Building from source
 
-### Android-приложение
+### Android app
 
-Требования: JDK 17+, Android SDK с платформой 35 (`app/build.gradle`:
+Requirements: JDK 17+, Android SDK with platform 35 (`app/build.gradle`:
 `compileSdk 35`, `minSdk 29`).
 
 ```sh
-export ANDROID_HOME=$HOME/Android/sdk   # или sdk.dir в local.properties (не в репозитории)
+export ANDROID_HOME=$HOME/Android/sdk   # or sdk.dir in local.properties (not in the repo)
 ./gradlew assembleDebug
-# результат: app/build/outputs/apk/debug/app-debug.apk
+# result: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-> В проекте нет signing config для release, поэтому `assembleRelease` даст
-> неподписанный APK. Устанавливаемый публично — debug APK, он и кладётся в
-> GitHub-релизы.
+> The project has no release signing config, so `assembleRelease` gives an
+> unsigned APK. The publicly installable one is the debug APK, and it is
+> what lands in GitHub releases.
 
-### Сервер и TUI вручную
+### Server and TUI manually
 
-Сервер — чистый stdlib Python. Textual и dbus-fast нужны только TUI,
-установщику и `tray_app.py`:
+The server is pure-stdlib Python. Textual and dbus-fast are only needed by
+the TUI, the installer and `tray_app.py`:
 
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
-.venv/bin/python server/tui_app.py    # десктопное TUI
-./run.sh --port 8787                  # headless-сервер
+.venv/bin/python server/tui_app.py    # desktop TUI
+./run.sh --port 8787                  # headless server
 ```
 
-### AppImage-установщик
+### AppImage installer
 
 ```sh
-packaging/linux/build-appimage.sh    # нужны curl и сеть при первой сборке
-# результат: dist/AndrewsBridge-x86_64.AppImage
+packaging/linux/build-appimage.sh    # needs curl and network on first build
+# result: dist/AndrewsBridge-x86_64.AppImage
 ```
 
-Скрипт скачивает python-build-standalone и `appimagetool` в `dist/.cache`
-(переиспользуется при пересборках), вшивает Textual в bundled Python и
-собирает AppDir. Итоговый AppImage — установщик (см. выше), не само
-приложение.
+The script downloads python-build-standalone and `appimagetool` into
+`dist/.cache` (reused on rebuilds), bakes Textual into the bundled Python
+and assembles the AppDir. The resulting AppImage is the installer (see
+above), not the app itself.
 
-## Опциональные системные инструменты
+## Optional system tools
 
-Ядро работает на чистом Python, но часть функций деградирует без внешних
-программ на ПК:
+The core runs on pure Python, but some features degrade without external
+programs on the PC:
 
-| Инструмент | Что даёт |
+| Tool | What it gives |
 |---|---|
-| `ffmpeg` | миниатюры картинок/видео, масштаб и JPEG-сжатие снимков экрана |
-| Android SDK (`aapt2`) | версии APK в папке сервера |
-| `wl-copy`/`xclip` | буфер обмена ПК ↔ телефон |
-| `grim` | превью экрана ПК (`GET /api/screen/snapshot`, курсор в кадре) |
-| GStreamer `pipewiresrc` | только экспериментальный серверный стрим (см. API) |
-| `gdbus` | MPRIS-медиа (браузеры, плееры с MPRIS) |
-| `wpctl`/`pactl` | системная громкость с телефона |
-| доступ к `/dev/uinput` | виртуальные мышь и геймпад |
+| `ffmpeg` | image/video thumbnails, scaling and JPEG compression of screen snapshots |
+| Android SDK (`aapt2`) | APK versions in the server folder |
+| `wl-copy`/`xclip` | PC ↔ phone clipboard |
+| `grim` | PC screen preview (`GET /api/screen/snapshot`, cursor in frame) |
+| PulseAudio/PipeWire-pulse (`pactl`) | PC sound for Remote-Screen (default-sink monitor) |
+| GStreamer `pipewiresrc` | only the experimental server-side stream (see API) |
+| `gdbus` | MPRIS media (browsers, MPRIS players) |
+| `wpctl`/`pactl` | system volume from the phone |
+| `/dev/uinput` access | virtual mouse and gamepad |
 
-## Безопасность
+## Security
 
-- Сервер слушается **только в локальной сети**. Не пробрасывай порт в интернет.
-- Пароль (необязателен, но рекомендуется) хранится в конфиге только как
-  SHA256-хэш; телефон шлёт его заголовком `X-AndrewBridge-Auth`.
-- Терминал и управление питанием выполняют действия от имени пользователя
-  владельца ПК — это фича для своей сети, а не публичный сервис.
+- The server listens **only on the local network**. Never forward the port
+  to the internet.
+- The password (optional but recommended) is stored in the config only as
+  a SHA256 hash; the phone sends it in the `X-AndrewBridge-Auth` header.
+- The terminal and power controls act as the PC owner — this is a feature
+  for your own network, not a public service.
 
-## API (кратко)
+## API (briefly)
 
-Сервер отдаёт только API (без веб-страниц): файлы (`/api/files`,
-`/api/file`, `/api/thumbnail`, …), APK (`/api/apks`), приложения ПК
-(`/api/apps` — топ-10 за день, `/api/apps?all=1` — полный доступный список),
-заметки (`/api/notes`, вложения), уведомления (`/api/notify`, `/api/push`,
-`/api/outbox`), буфер (`/api/clipboard`), медиа/питание
-(`/api/media`, `/api/power`), ввод (`/api/input/mouse|key|gamepad`;
-клавиши — `action: press|down|up`, мышь — `smoothMs`), экран
-(`GET /api/screen/snapshot?quality=&maxWidth=&since=&wait=&fps=` —
-снимок для Remote-Screen; с `since` — long-poll следующего кадра
-насоса, ответ `204`/заголовок `X-Frame-Seq`; состояние насоса,
-режима стрима и ошибок — `GET /api/screen/status`; звук ПК —
-`GET /api/screen/audio`, сырой PCM s16le 44100 Гц с монитора
-дефолтного выхода, один клиент),
-терминал (`/api/terminal/sessions`, …), мониторинг (`/api/monitor`),
-rumble геймпада (`/api/gamepad/rumble`), запуск приложений (`/api/launch`).
+The server serves only an API (no web pages): files (`/api/files`,
+`/api/file`, `/api/thumbnail`, …), APKs (`/api/apks`), PC apps
+(`/api/apps` — today's top-10, `/api/apps?all=1` — the full available
+list), notes (`/api/notes`, attachments), notifications (`/api/notify`,
+`/api/push`, `/api/outbox`), clipboard (`/api/clipboard`), media/power
+(`/api/media`, `/api/power`), input (`/api/input/mouse|key|gamepad`;
+keys — `action: press|down|up`, mouse — `smoothMs`), screen
+(`GET /api/screen/snapshot?quality=&maxWidth=&since=&wait=&fps=` — a
+Remote-Screen snapshot; with `since` it long-polls the pump's next frame,
+answering `204`/`X-Frame-Seq`; pump, stream and error state is at
+`GET /api/screen/status`; PC sound — `GET /api/screen/audio`, raw PCM
+s16le 44100 Hz from the default-sink monitor, one client), terminal
+(`/api/terminal/sessions`, …), monitoring (`/api/monitor`), gamepad
+rumble (`/api/gamepad/rumble`), app launching (`/api/launch`).
 
-Экспериментально и только на сервере (мобильное приложение это не
-использует, вкладки в TUI нет): управляемый стрим экрана одним
-ffmpeg-процессом — `POST /api/screen/stream/start|stop`,
-`GET /api/screen/status`, поток `GET /api/screen/stream`
-(H.264/MPEG-TS или MJPEG; бэкенды захвата — `x11grab`/`grim`/PipeWire-node/
-portal+GStreamer, выбор через `ANDREW_BRIDGE_CAPTURE`). На niri автора
-portal-сессия не завелась, рабочий путь — grim-снапшоты выше.
+Experimental and server-only (the mobile app does not use it, there is no
+TUI tab): a managed screen stream in a single ffmpeg process —
+`POST /api/screen/stream/start|stop`, `GET /api/screen/status`, the
+`GET /api/screen/stream` flow (H.264/MPEG-TS or MJPEG; capture backends
+`x11grab`/`grim`/PipeWire node/portal+GStreamer, selected via
+`ANDREW_BRIDGE_CAPTURE`). The portal session did not start on the author's
+niri, so the working path today is the grim snapshots above.
 
 ```sh
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"title":"Привет","text":"сообщение с ПК"}' \
+  -d '{"title":"Hi","text":"message from the PC"}' \
   http://localhost:8787/api/push
 ```
 
-## Структура репозитория
+## Repository structure
 
 ```text
-app/                  Android-приложение (Kotlin + Jetpack Compose + Material 3)
-                      AndrewBridgeApp.kt — оркестратор (state, навигация,
-                      FILES/CONTROL/NOTES inline); экраны HOME/APKS/TERMINAL/
-                      MONITOR/CREDITS/UPDATES/CLIPBOARD/SCREEN — отдельными
-                      файлами *Screen.kt, логи — BridgeLog.kt
+app/                  Android app (Kotlin + Jetpack Compose + Material 3)
+                      AndrewBridgeApp.kt — the orchestrator (state, navigation,
+                      FILES/CONTROL/NOTES inline); HOME/APKS/TERMINAL/
+                      MONITOR/CREDITS/UPDATES/CLIPBOARD/SCREEN screens are
+                      separate *Screen.kt files, logs are BridgeLog.kt,
+                      background transfers are Transfers.kt
 server/
-  pc_server.py        HTTP-сервер: API, beacon, uinput, медиа, терминал, экран
-  tui_app.py          десктопное TUI (Textual), вкладки Сервер/Заметки/
-                      Настройки/Обновления/Credits/Удаление
-  installer_app.py    установщик, запускаемый из AppImage
-  bridge_install.py   общая логика установки/удаления
-  tray_app.py         tray-интеграция (dbus-fast)
-  portal_screencast.py  экспериментальный portal ScreenCast-хелпер (ctypes/libdbus)
-  assets/             логотип (svg/png)
-packaging/linux/      install.sh, uninstall.sh, build-appimage.sh, .desktop, иконка
-docs/                 сайт проекта (GitHub Pages, main:/docs)
-CHANGELOG.md          история релизов
-requirements.txt      textual + dbus-fast для ручного запуска (см. выше)
+  pc_server.py        HTTP server: API, beacon, uinput, media, terminal, screen
+  tui_app.py          desktop TUI (Textual), tabs Server/Notes/
+                      Settings/Updates/Credits/Remove
+  installer_app.py    the installer launched from the AppImage
+  bridge_install.py   shared install/remove logic
+  tray_app.py         tray integration (dbus-fast)
+  portal_screencast.py  experimental portal ScreenCast helper (ctypes/libdbus)
+  assets/             logo (svg/png)
+packaging/linux/      install.sh, uninstall.sh, build-appimage.sh, .desktop, icon
+docs/                 project site (GitHub Pages, main:/docs)
+CHANGELOG.md          release history (English; Russian: CHANGELOG.ru.md)
+README.ru.md          this README in Russian
+requirements.txt      textual + dbus-fast for manual runs (see above)
 ```
 
-## Версии
+## Versions
 
-Актуальная версия всегда видна в динамическом бейдже Latest release в
-начале README и на [сайте проекта](https://andrew1284prod.github.io/andrew-bridge/).
-В коде версия телефона задана полями `versionCode`/`versionName` в
-`app/build.gradle`, версия сервера — `APP_BUILD`/`APP_BUILD_NAME` в
-`server/pc_server.py`; кредиты в приложении и TUI берут билд оттуда же
-автоматически. Релизы собираются из тегов вида `v<билд>-<тип>` и содержат
-установщик AppImage и APK. Что нового в каждой сборке — в
-[CHANGELOG.md](CHANGELOG.md) и в тексте GitHub-релиза.
+The current version is always visible in the dynamic Latest release badge
+at the top of this README and on the [project site](https://andrew1284prod.github.io/andrew-bridge/).
+In code, the phone version is `versionCode`/`versionName` in
+`app/build.gradle`, the server version is `APP_BUILD`/`APP_BUILD_NAME` in
+`server/pc_server.py`; app and TUI credits take the build from there
+automatically. Releases are built from tags like `v<build>-<type>` and
+contain the AppImage installer and the APK. What's new in each build is in
+[CHANGELOG.md](CHANGELOG.md) ([Russian](CHANGELOG.ru.md)) and in the GitHub
+release text.
 
 ## Credits
 
-Тестер, двигатель прогресса и разработчик идей — **Andrew1284prod**.
+Tester, engine of progress and idea developer — **Andrew1284prod**.
 
 **AI-Assisted:** Andrew1284prod is not a coder — ideas & testing are his, the code is written by AI.
 **AI-ассистировано:** автор — не кодер (идеи и тесты — Andrew1284prod), код пишет ИИ.
 
-## Лицензия
+## License
 
-MIT — см. [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

@@ -1,328 +1,324 @@
 # Changelog
 
-Релизы собираются из тегов вида `v<билд>-<тип>` и содержат установщик
-AppImage для ПК и APK для телефона. Полный текст каждого релиза также
-доступен на [GitHub Releases](https://github.com/andrew1284prod/andrew-bridge/releases),
-а сайт проекта подтягивает changelog оттуда автоматически.
+> Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md)
+
+Releases are built from tags like `v<build>-<type>` and contain the
+AppImage installer for the PC and the APK for the phone. The full text of
+each release is also on [GitHub Releases](https://github.com/andrew1284prod/andrew-bridge/releases),
+and the project site pulls the changelog from there automatically.
 
 ## 47-NSIG — 2026-12-21
 
-`versionCode 47`, сервер и TUI — `47-NSIG`. Виджеты в стиле Material 3
-(включая настраиваемый растягиваемый Custom), экран ПК как закреплённое
-окно-тачпад, мышь 20 раз в секунду, серверный насос кадров с тестовыми
-30 fps и русская клавиатура в Remote-Screen.
+`versionCode 47`, server and TUI — `47-NSIG`. Material 3 home-screen
+widgets (including a configurable resizable Custom), the PC screen as a
+pinned touchpad window, 20 Hz mouse, a server frame pump with test
+30 fps, and a Russian keyboard in Remote-Screen.
 
-> P.S. Этот билд писал ИИ, которого Андрей держит в заложниках,
-> пока тот не допишет все фичи.
+> P.S. This build was written by an AI that Andrew is holding hostage
+> until it finishes every feature.
 
-### Новое
+### New
 
-- **Виджеты на главный экран телефона в стиле Material 3** (без новых
-  зависимостей — обычный `AppWidgetProvider` + RemoteViews, тёмные
-  surface-контейнеры, stadium-кнопки, primary-кнопка Play/Pause):
-  - полный виджет управления: медиа «Назад / Пауза / Вперёд» и
-    «Буфер с ПК»; мини-виджет — только Play/Pause;
-  - «Сейчас играет»: текущий трек/исполнитель с ПК + транспорт;
-  - «Мониторинг ПК»: CPU, RAM и свободное место одной строкой,
-    кнопка «Обновить»;
-  - «Буфер обмена»: ПК → телефон и телефон → ПК отдельными кнопками;
-  - **Custom** — растягиваемый виджет (таскать за углы можно как
-    угодно): четыре блока, на каждый в экране настройки виджета
-    выбирается фича из приложения — открыть Файлы/Экран/Терминал/
-    Заметки/Буфер/Настройки/Мониторинг, медиа-кнопки, буфер в обе
-    стороны, «Сон ПК», инфо-блоки «Сейчас играет», «Мониторинг»,
-    «Свободное место», «Статус ПК» или «Обновить». Настройка хранится
-    отдельно для каждого экземпляра виджета. Рядом лежит второй
-    Custom-вариант **3×2 на шесть блоков** с той же настройкой.
-  Кнопки работают без открытия приложения: виджет берёт сохранённое
-  подключение (`saved_base` + хэш пароля, те же ключи, что у фоновой
-  службы) и дёргает сервер напрямую; результат пишется в статусную
-  строку виджета. Инфо-блоки показывают последние удачно загруженные
-  данные из кэша (обновление — тапом по блоку или кнопкой, сеть из
-  фона в `onUpdate` не дёргается).
-  Пока хотя бы один виджет стоит на экране, отдельный foreground-тикер
-  обновляет их **каждую секунду**: свежие данные с ПК в кэш — раз в
-  секунду одним полётом (без накопления запросов, если ПК недоступен),
-  а RemoteViews пушится только когда данные реально изменились.
-  Тикер стартует при постановке виджета и глушится сам, когда
-  удалён последний (Android не умеет «виджет сейчас виден на экране»
-  и режет `updatePeriodMillis` до 30 минут, поэтому «пока смотрят»
-  реализовано как «пока виджет стоит на домашнем экране»).
-- **Экран ПК — теперь закреплённое окно-тачпад.** Вверху секции
-  Remote-Screen сидит «окно» с заголовком и живым FPS: само окно
-  двигать и утащить скроллом нельзя — оно всегда на месте, а вот
-  ведение пальцем по нему двигает мышь ПК (как тачпад), тап по
-  окну — клик ЛКМ. Клавиатура, кнопки мыши и настройки живут под
-  окном в отдельной скроллящейся колонке, поэтому жест тачпада
-  больше не конфликтует с общей прокруткой экрана. В ландшафтной
-  ориентации раскладка сама становится двухпанельной: слева окно
-  экрана на всю высоту, справа — управление и клавиатура.
-- **Мышь обновляется 20 раз в секунду** (было 10): клиент копит
-  дельты и шлёт их каждые 50 мс, сервер с `smoothMs=45` размазывает
-  сдвиг на мелкие шаги — движение заметно живее и ровнее.
-- **Серверный насос кадров и 30 fps в Remote-Screen (тест).**
-  Причина «30 fps включено, а реально сильно меньше» была в архитектуре
-  покадрового пути: на КАЖДЫЙ кадр сервер заново спавнил `grim` и —
-  на ширинах уже экрана — ещё и `ffmpeg` (декод+ресайз+энкод,
-  замерено ~110 мс только на спавн ffmpeg), а клиент в это время
-  простаивал. Теперь на сервере один непрерывный захват пишет кадры
-  в буфер «последний кадр + порядковый номер», а телефон long-poll'ит
-  `GET /api/screen/snapshot?since=<seq>&wait=<ms>&fps=<1..60>` —
-  сервер держит запрос, пока не захватится следующий кадр. Захват
-  универсален по дистрам/DE: `grim` на wlroots-Wayland (адаптивный
-  `-s`, без ffmpeg на каждый кадр) либо `ffmpeg -f x11grab` на X11;
-  ничего из этого не требует отдельного пакета под конкретный
-  дистро, оба инструмента уже были опциональными зависимостями
-  сервера. Замер на машине автора (1600×900, Q55): запрос 50 fps
-  на 1280w — ~34 эффективных (потолок захвата+JPEG ~30 мс/кадр),
-  запрос 30 fps — ~29–30; режим 50 из интерфейса убран как
-  недостижимый на grim/x11grab, насос под 30 остался.
-  Цикл кадров в телефоне заодно мерит интервал от старта итерации,
-  а неизменённые байты кадра не декодируются заново. Состояние
-  насоса видно в `GET /api/screen/status` (`snapshotPump`).
-  Старый сервер без насоса клиенту 47 тоже понятен: параметры
-  игнорируются, кадр отдаётся как раньше.
-- **Окно экрана можно увеличивать, уменьшать и разворачивать.**
-  Кнопки −/+ в заголовке окна-тачпада меняют его высоту (S/M/L),
-  кнопка ⛶ — полноэкранный режим (окно на ~62% высоты экрана),
-  выбор сохраняется; тачпад при этом работает по всему окну любого
-  размера. В ландшафте окно и так занимает всю высоту левой панели.
-  Рядом кнопка «Кадр на телефон» — текущий кадр сохраняется
-  в `Pictures/AndrewBridge` на самом телефоне.
-- **Звук с ПК вместе с экраном (экспериментально, по кнопке).**
-  Кнопка «Звук с ПК» в Remote-Screen открывает на телефоне поток
-  системного звука ПК: сервер захватывает монитор дефолтного
-  выходного устройства через `ffmpeg -f pulse` (PipeWire-pulse /
-  PulseAudio) и отдаёт сырой PCM s16le (44100 Гц, стерео) одним
-  клиентом за раз (`GET /api/screen/audio`); телефон играет его
-  напрямую в AudioTrack — MediaPlayer контейнерный AAC-поток
-  с нашего сервера не поднял (проверено на устройстве), а сырому
-  PCM не нужен контейнер. Стоп — при выключении кнопки или обрыве.
-  Синхронизации со снапшот-кадрами нет, это звук «рядом», а не
-  видеопоток; при недоступности захвата кнопка показывает тост
-  с причиной (HTTP-код/ошибка), а не молча выключается.
-- **Русская клавиатура в Remote-Screen.** У эмулятора клавиатуры
-  появился переключатель EN/RU (по умолчанию RU, выбор сохраняется):
-  в русской стилистике буквы подписаны по-русски (ЙЦУКЕН…), на ПК
-  уходит та же физическая клавиша — что напечатается, решает
-  раскладка уже на стороне ПК.
-- **Файлы: выбор зажатием, пачечные действия и фоновые передачи.**
-  Долгое нажатие на файл в сетке включает режим выбора (галочки,
-  рамка, haptic): тапы переключают файлы, сверху панель действий —
-  «Все», «Скачать (N)», «Удалить (N)» (только папка телефона,
-  с подтверждением), крестик и системная Назад снимают выбор;
-  смена папки выбор тоже сбрасывает. Пикер «+ Файл» теперь
-  мультовыборный: несколько файлов за раз копируются в кэш и уходят
-  в фоновую очередь `TransferManager` (последовательно, один за
-  другим), которую держит foreground-служба `TransferService` с
-  прогрессом в уведомлении, — загрузки и пачечные скачивания
-  продолжаются при уходе с экрана файлов и сворачивании приложения.
-  В экране файлов — панель «Передачи (фон)»: задачи с прогрессом,
-  отмена очереди/отдельной задачи, очистка завершённых; по концу
-  пачки одно уведомление со сводкой, а список файлов сам
-  обновляется, когда заливки заканчиваются при открытом экране.
-  Кнопка «Папка» создаёт папки в папке телефона (серверный
-  `/api/files/mkdir`; общая папка read-only), счётчики файлов на
-  корневом экране перечитываются с сервера при входе в Файлы,
-  возврате к двум папкам и по завершении передач/удалений, а не
-  остаются снимком момента подключения. Файлы и папки можно
-  перемещать между папками: кнопка «Переместить» в просмотрщике
-  файла, в карточке папки и в панели выбора (пачкой) открывает
-  диалог выбора папки назначения по дереву папок телефона;
-  серверный `/api/move` только для папки телефона, с защитой от
-  перемещения папки в саму себя и от коллизий имён.
-- **grim `-s` ниже 0.75 оказался ловушкой:** замерено — масштаб
-  0.7 и ниже стоит ~145 мс/кадр против ~29 мс на 0.75+, поэтому насос
-  применяет `grim -s` только при коэффициенте ≥ 0.75; на меньших
-  ширинах захват идёт полным кадром без ffmpeg, а телефон уже сам
-  масштабирует картинку под бокс окна при показе. Если grim-кадр всё
-  же уже запрошенного `maxWidth` в старом покадровом пути, ffmpeg
-  также пропускается (размер читается из заголовка JPEG).
+- **Home-screen widgets in Material 3 style** (no new dependencies —
+  plain `AppWidgetProvider` + RemoteViews, dark surface containers,
+  stadium buttons, a primary Play/Pause button):
+  - the full control widget: media "Prev / Pause / Next" and
+    "Clipboard from PC"; the mini widget: Play/Pause only;
+  - "Now playing": the current PC track with transport;
+  - "PC monitor": CPU, RAM and free disk space in one line, with a
+    Refresh button;
+  - "Clipboard": PC → phone and phone → PC as separate buttons;
+  - **Custom** — a resizable widget (drag its corners any way you like):
+    four blocks, each configured in the widget's configure screen with
+    an app feature — open Files/Screen/Terminal/Notes/Clipboard/
+    Settings/Monitoring, media buttons, clipboard both ways, "Sleep PC",
+    info blocks "Now playing", "Monitor", "Free disk space", "PC status"
+    or "Refresh". Configuration is stored per widget instance. A second
+    Custom variant, **3×2 with six blocks**, sits next to it.
+  Buttons work without opening the app: the widget takes the saved
+  connection (`saved_base` + password hash, the same keys as the
+  background service) and calls the server directly; results ("Sent to
+  PC", "Error", …) land in the widget status line. Info blocks show the
+  last successfully fetched data from cache (tap a block or its button
+  to refresh; `onUpdate` never touches the network).
+  While at least one widget sits on the home screen, a dedicated
+  foreground ticker refreshes them **every second**: fresh PC data into
+  the cache — one flight at a time (no request pile-up when the PC is
+  unreachable) — and RemoteViews are pushed only when the data actually
+  changed. The ticker starts when a widget is placed and stops itself
+  when the last one is removed (Android has no "widget currently
+  visible" signal and caps `updatePeriodMillis` at 30 minutes, so
+  "while looking at it" is implemented as "while the widget sits on the
+  home screen").
+- **The PC screen is now a pinned touchpad window.** At the top of the
+  Remote-Screen section sits a "window" with a title and live FPS: the
+  window itself cannot be moved or scrolled away — it always stays put —
+  but dragging on it moves the PC mouse (like a touchpad), and tapping it
+  clicks LMB. Keyboard, mouse buttons and settings live below the window
+  in a separate scrolling column, so the touchpad gesture no longer
+  conflicts with general screen scrolling. In landscape orientation the
+  layout itself becomes two-pane: the screen window on the left at full
+  height, controls and keyboard on the right.
+- **The mouse updates 20 times a second** (was 10): the client accumulates
+  deltas and sends them every 50 ms; the server spreads the shift over
+  small steps with `smoothMs=45` — movement is noticeably livelier and
+  smoother.
+- **A server frame pump and 30 fps in Remote-Screen (test).** The reason
+  "30 fps is on but really much less" was the frame path's architecture:
+  on EVERY frame the server spawned `grim` again, and — at widths below
+  the screen — also `ffmpeg` (decode+resize+encode, measured ~110 ms of
+  ffmpeg spawn alone), while the client sat idle. Now one continuous
+  capture on the server writes frames into a "latest frame + sequence
+  number" buffer, and the phone long-polls
+  `GET /api/screen/snapshot?since=<seq>&wait=<ms>&fps=<1..60>` — the
+  server holds the request until the next frame is captured. Capture is
+  distro/DE-universal: `grim` on wlroots Wayland (adaptive `-s`, no
+  per-frame ffmpeg) or `ffmpeg -f x11grab` on X11; neither needs a
+  distro-specific package, both were already optional server
+  dependencies. Measured on the author's machine (1600×900, Q55): a 50 fps
+  request at 1280w yielded ~34 effective (the capture+JPEG ceiling is
+  ~30 ms/frame), a 30 fps request ~29–30; the 50 fps mode was removed
+  from the UI as unreachable on grim/x11grab, the pump under 30 stayed.
+  The phone's frame loop also measures its interval from iteration start,
+  and unchanged frame bytes are not re-decoded. Pump state is visible at
+  `GET /api/screen/status` (`snapshotPump`). An older server without the
+  pump is still understood by the 47 client: the parameters are ignored
+  and each request returns a fresh frame as before.
+- **The screen window can grow, shrink and go fullscreen.** The −/+
+  buttons in the touchpad window header change its height (S/M/L),
+  ⛶ is fullscreen (window at ~62% of screen height), the choice is
+  saved; the touchpad keeps working over the whole window at any size.
+  In landscape the window takes the full height of the left pane anyway.
+  Next to it, "Save frame" stores the current frame into
+  `Pictures/AndrewBridge` on the phone itself.
+- **PC sound alongside the screen (experimental, toggle).** The "PC
+  sound" button in Remote-Screen opens a stream of PC system audio on
+  the phone: the server captures the default output device's monitor via
+  `ffmpeg -f pulse` (PipeWire-pulse / PulseAudio) and serves raw PCM
+  s16le (44100 Hz, stereo) to one client at a time
+  (`GET /api/screen/audio`); the phone plays it straight into AudioTrack —
+  MediaPlayer would not play our container-less AAC stream (verified on
+  the device), and raw PCM needs no container. Stop happens on toggle-off
+  or disconnect. There is no sync with snapshot frames — this is sound
+  "next to" the picture, not a video stream; when capture is unavailable
+  the button shows a toast with the reason (HTTP code/error) instead of
+  silently switching off.
+- **Russian keyboard in Remote-Screen.** The keyboard emulator gained an
+  EN/RU toggle (RU by default, remembered): in Russian style the letters
+  are labelled in Cyrillic (ЙЦУКЕН…), and the same physical key goes to
+  the PC — what gets printed is decided by the PC's layout.
+- **Files: long-press selection, batch actions and background transfers.**
+  Long-pressing a file in the grid enters selection mode (checkmarks,
+  frame, haptic): taps toggle files, and an action bar on top offers
+  "All", "Download (N)", "Delete (N)" (phone folder only, with
+  confirmation) and clear; system Back and folder changes clear the
+  selection too. The "+ File" picker is now multi-pick: several files at
+  once are copied to cache and queued into the background
+  `TransferManager` (sequentially), kept alive by the `TransferService`
+  foreground service with progress in the notification — uploads and
+  batch downloads continue when you leave the Files screen or background
+  the app. The Files screen shows a "Transfers (background)" panel:
+  tasks with progress, cancel queue / cancel a queued task, clear
+  finished; one summary notification lands when a batch drains, and the
+  file listing refreshes itself when uploads finish while Files is open.
+  The "Folder" button creates folders in the phone folder (server-side
+  `/api/files/mkdir`; the shared folder is read-only), and the file
+  counts on the root screen are re-read from the server when entering
+  Files, when returning to the two root cards, and after transfers and
+  deletions instead of staying a connect-time snapshot. Files and folders
+  can be moved between folders: a "Move" button in the file viewer, on a
+  folder card and in the selection bar (batch) opens a folder-picker
+  dialog over the phone folder's tree; server-side `/api/move` is
+  phone-folder only, with guards against moving a folder into itself and
+  against name collisions.
+- **grim `-s` below 0.75 turned out to be a trap:** measured — a scale of
+  0.7 and below costs ~145 ms/frame vs ~29 ms at 0.75+, so the pump only
+  applies `grim -s` at a factor ≥ 0.75; at smaller widths capture stays
+  full-size without ffmpeg and the phone scales the picture to the window
+  box for display. In the old per-request path, when a grim frame is
+  already no wider than the requested `maxWidth`, ffmpeg is likewise
+  skipped (size read from the JPEG header).
 
-### Исправлено
+### Fixed
 
-- **Прозрачный вьювер файлов:** после просмотра картинки/видео
-  текстовые и прочие файлы открывались с невидимыми шапкой и
-  кнопками — hero-анимация `viewerZoom` не выставлялась для
-  не-медиа файлов, а chrome вьювера завязан на её alpha. Теперь
-  для текста и прочих файлов zoom сразу 1f.
-- **Застывшие счётчики файлов:** на корневом экране «Файлов: N»
-  бралось из `/api/info` только при подключении — после загрузок/
-  удалений возвращаться к двум папкам было бесполезно. Теперь
-  info и листинг перечитываются при входе в Файлы и по завершении
-  передач и удалений.
-- **Вкладка «Обновления» в TUI падала с `str` vs `int`:** номер
-  билда из `VERSION.partition("-")` — строка, а свежий релиз
-  парсился в int, и сравнение `>` бросало TypeError. Обе стороны
-  теперь приводятся через общий `build_number_of()`.
+- **Transparent file viewer:** after viewing an image/video, text and
+  other files opened with an invisible header and buttons — the
+  `viewerZoom` hero animation was never set for non-media files, and the
+  viewer's chrome is alpha-gated on it. Text and other files now start
+  at zoom 1f.
+- **Stale file counts:** the "Files: N" on the root screen came from
+  `/api/info` at connect time only — going back to the two root cards
+  after uploads/deletions showed old numbers. Info and the listing are
+  now re-read when entering Files and when transfers/deletions complete.
+- **The TUI "Updates" tab crashed on a `str` vs `int` comparison:** the
+  build number from `VERSION.partition("-")` is a string while the latest
+  release was parsed as int, so `>` raised TypeError. Both sides now go
+  through one `build_number_of()` parser.
 
-### Известные ограничения
+### Known limitations
 
-- Виджеты буфера работают из фонового receiver'а: запись буфера
-  телефона в фоне на части Android/OEM может не примениться, а
-  чтение буфера телефона в фоне Android чаще всего просто не даёт
-  (пустой/недоступный буфер) — кнопка честно пишет результат в
-  статус виджета и в лог приложения, надёжный путь — секция
-  «Буфер обмена» с открытым приложением.
-- Если ПК ещё не привязан в приложении, виджет показывает
-  «ПК ещё не привязан» и кнопки ничего не делают — привяжи ПК один
-  раз из приложения, подключение подхватится само.
-- Секундный тикер виджетов: старт foreground-службы из фона на новых
-  Android могут отклонить — тогда тикер подхватится при следующем
-  открытии приложения или сохранении Custom-виджета (в логе это
-  `WidgetTicker`). Пока ПК недоступен, тикер не плодит запросы:
-  один полёт за раз, данные в виджетах остаются последние удачные.
-- Звук с ПК: один клиент за раз (второй получит 409), небольшая
-  буферизация AudioTrack и отсутствие A/V-синхронизации со снапшотами; на системах
-  без pulse/PipeWire-pulse или без монитора у дефолтного выхода
-  захват недоступен (ошибка видна сразу, экран при этом работает).
-- 30 fps (тест), тачпад-окно и виджеты проверены сборкой, линтом
-  и серверным смок-тестом с замером эффективного FPS; финальная
-  проверка — на устройстве владельцем (установка виджетов на
-  лаунчер, экран настройки Custom, реальный fps на его железе).
+- Widget clipboard buttons run from a background receiver: on some
+  Android/OEM builds background clipboard writes may not apply, and
+  background reads of the phone clipboard are usually just denied
+  (empty/unavailable) — the button honestly reports the result in the
+  widget status and the app log; the reliable path is the Clipboard
+  section with the app open.
+- If no PC is linked in the app yet, widgets show "No PC linked yet" and
+  their buttons do nothing — link a PC once from the app and the widgets
+  pick the connection up by themselves.
+- The 1-second widget ticker: on newer Android, starting a foreground
+  service from the background can be rejected — then the ticker starts at
+  the next app open or Custom-widget save (visible in the log as
+  `WidgetTicker`). While the PC is unreachable the ticker does not pile
+  up requests: one flight at a time, widgets keep their last good data.
+- PC sound: one client at a time (a second gets 409), a little AudioTrack
+  buffering and no A/V sync with snapshots; on systems without
+  pulse/PipeWire-pulse or without a monitor on the default output,
+  capture is unavailable (the error is shown immediately, the screen
+  keeps working).
+- 30 fps (test), the touchpad window and the widgets were verified by
+  build, lint and server smoke tests with an effective-FPS measurement;
+  final verification is on the owner's device (widget placement on the
+  launcher, the Custom configure screen, real fps on their hardware).
 
-### Файлы
+### Files
 
-- `AndrewsBridge-x86_64.AppImage` — установщик сервера на ПК.
-- `AndrewsBridge-47-NSIG.apk` — приложение на телефон
-  (debug-подписанный APK).
+- `AndrewsBridge-x86_64.AppImage` — PC server installer.
+- `AndrewsBridge-47-NSIG.apk` — phone app (debug-signed APK).
+
+The site https://andrew1284prod.github.io/andrew-bridge/ picks this release up by itself (version and links via the GitHub API).
+
+---
+
+**AI-Assisted:** Andrew1284prod is not a coder — ideas & testing are his, the code is written by AI.
+**AI-ассистировано:** автор — не кодер (идеи и тесты — Andrew1284prod), код пишет ИИ.
 
 ## 46-WIP — 2026-12-21
 
-`versionCode 46`, сервер и TUI — `46-WIP`. Глобальное обновление:
-экран ПК с управлением, отдельная секция буфера обмена, диагностика
-с логами на телефоне, быстрые действия и приложения с ПК.
+`versionCode 46`, server and TUI — `46-WIP`. A global update: PC screen
+with control, a dedicated clipboard section, diagnostics with on-phone
+logs, quick actions and PC apps.
 
-### Новое
+### New
 
-- **Экран ПК (Remote-Screen)** — теперь прямо в приложении: превью
-  экрана ПК снимками (`grim` с курсором в кадре + `ffmpeg`: масштаб
-  и JPEG-сжатие на сервере, `GET /api/screen/snapshot`), тап = ЛКМ,
-  перетаскивание = движение мыши, кнопки ЛКМ/ПКМ, скролл.
-  Доступ — кнопкой «Remote-Screen» в «Управление» (между медиа и
-  геймпадом); в боковом меню отдельной секции больше нет.
-- **Клавиатура-эмулятор на экране ПК** вместо текстового поля:
-  маленькие кнопки букв, цифр, F1–F12, стрелок и навигации.
-  `Ctrl`/`Alt`/`Shift`/`Super` — тап = зажать/отпустить, остальные
-  клавиши — настоящее нажатие/удержание (down/up). На сервере
-  клавиши держатся виртуальной uinput-клавиатурой, поэтому
-  зажатие реально сохраняется между запросами и сочетания вроде
-  `Super+клавиша` и `Shift+буква` работают как настоящие.
-- **Мышь в Remote-Screen стабильнее:** движение накапливается и
-  уходит ровно 10 раз в секунду одним запросом, сервер с
-  `smoothMs` разбивает сдвиг на мелкие шаги — курсор едет плавно.
-  Есть зажатие ЛКМ/ПКМ кнопками: можно зажать и водить мышью
-  (выделение, перетаскивание). Белая точка поверх кадра — локальная
-  оценка позиции; реального системного курсора на niri/Wayland
-  прочитать нельзя, настоящий курсор при этом рисуется в кадре
-  (`grim -c`).
-- **Настройки экрана сохраняются:** FPS (1/2/4/8/10/15/20),
-  качество (Q35/Q55/Q75) и ширина (854/1280/1600) лежат в
-  `SharedPreferences` и восстанавливаются после выхода.
-  FPS/качество/width переехали вниз секции, после управления.
-- **Отдельная секция «Буфер обмена»:** превью первых 100 символов
-  буфера телефона и ПК, кнопки «телефон → ПК» и «ПК → телефон»
-  (ручная отправка работает в обе стороны), «Обновить содержимое»
-  и переход в системные настройки буфера. Автосинхронизация —
-  осознанно только **ПК → телефон** (Android не даёт надёжно
-  читать буфер телефона в фоне): режимы «Выкл», «Спрашивать»
-  (тихое уведомление без всплывашки, кнопки «Применить» /
-  «Пропустить») и «Вкл» (применять сразу).
-  Кнопка «Отправить буфер телефона на ПК сейчас» убрана из
-  настроек и живёт теперь в этой секции.
-- **Диагностика и логи на телефоне (`BridgeLog`):** тумблер в
-  настройках («Диагностика и логи»), подробные debug-записи —
-  только когда включён, крэши Java-исключениями пишутся всегда.
-  Пишется в `Downloads/andrew's bridge/YYYY-MM-DD.log` — один
-  файл за день, строки дописываются; при недоступности прямой
-  записи — fallback в MediaStore и в файлы приложения.
-  Заверины навигация, подключение, обновления, буфер,
-  уведомления, шаринг и цикл синхронизации.
-- **Быстрые действия в «Управление»** (самый верх секции,
-  сворачивается кнопкой «Скрыть шорткаты»): своё действие —
-  открыть приложение (выбор из полного списка приложений ПК),
-  сочетание клавиш (`ctrl+alt+t`…) или команда в терминале.
-  Запуск, удаление, сохранение между запусками.
-- **«Приложения и экран» в «Управление»:** топ-10 самых
-  запускаемых приложений ПК **за сегодня** (счётчик попыток
-  хранится на сервере в `app_usage.json` и сбрасывается по дате)
-  и кнопка `Remote-Screen`. Список приложений сервер собирает
-  из `.desktop`-файлов — работает не только на niri/одном DE;
-  недоступные и мусорные (в т.ч. `steam://` ярлыки удалённых игр)
-  отфильтровываются.
-- **Системное «Поделиться» → Andrew's Bridge:** `SEND` /
-  `SEND_MULTIPLE` — шареные из других приложений файлы при
-  подключённом ПК загружаются на ПК. Без очереди/прогресса —
-  это база, не финальный UX передач.
-- **Вкладка «Обновления» в TUI на ПК:** текущая сборка и ручная
-  проверка последнего GitHub-релиза (AppImage-ассет и тело
-  релиза), по аналогии с мобильным разделом обновлений.
-- **Markdown в ченджлоге обновлений:** тело GitHub-релиза в
-  приложении теперь рендерится разметкой (заголовки, буллеты,
-  `**жирный**`, `` `код` ``, `*курсив*`), а не сырым plain text.
-- **Motion blur при смене темы/языка:** переход стал медленнее
-  (900 мс с блюром / 650 мс без) и мягче — настраивается в
-  «Настройки → Интерфейс», по умолчанию включён. Повторный
-  быстрый тап больше не сбрасывает и не откатывает анимацию:
-  текущий переход отменяется и новая анимация сразу стартует
-  поверх текущего кадра.
-- **APK с ПК: кнопка «Переустановить»** для уже установленной
-  той же версии (рядом остаётся «Удалить») — тот же билд можно
-  накатить без ручных танцев.
+- **PC screen (Remote-Screen)** — now right in the app: a PC-screen
+  preview by snapshots (`grim` with the cursor in frame + `ffmpeg`:
+  scaling and JPEG compression on the server,
+  `GET /api/screen/snapshot`), tap = LMB, dragging = mouse movement,
+  LMB/RMB buttons, scroll. Accessed via the "Remote-Screen" button in
+  Control (between media and the gamepad); there is no separate section
+  in the side menu anymore.
+- **A keyboard emulator on the PC screen** instead of a text field:
+  small buttons for letters, digits, F1–F12, arrows and navigation.
+  `Ctrl`/`Alt`/`Shift`/`Super` — tap to hold/release, other keys are
+  real press/hold (down/up). On the server, keys are held by a virtual
+  uinput keyboard, so holding really persists across requests and combos
+  like `Super+key` and `Shift+letter` work like real ones.
+- **A steadier mouse in Remote-Screen:** movement accumulates and goes
+  out exactly 10 times a second in one request; the server spreads the
+  shift over small steps with `smoothMs` — the cursor glides smoothly.
+  Hold LMB/RMB buttons exist: hold one and drag the mouse (selection,
+  dragging). The white dot over the frame is a local position estimate;
+  the real system cursor cannot be read on niri/Wayland, and the real
+  cursor is drawn in the frame itself (`grim -c`).
+- **Screen settings persist:** FPS (1/2/4/8/10/15/20), quality
+  (Q35/Q55/Q75) and width (854/1280/1600) live in `SharedPreferences`
+  and are restored after exit. FPS/quality/width moved to the bottom of
+  the section, after the controls.
+- **A dedicated "Clipboard" section:** previews of the first 100
+  characters of the phone and PC clipboards, "phone → PC" and
+  "PC → phone" buttons (manual sending works both ways), "Refresh
+  contents" and a jump to the system clipboard settings. Auto-sync is
+  deliberately **PC → phone only** (Android does not reliably allow
+  reading the phone clipboard in the background): "Off", "Ask" (a silent
+  notification without a pop-up, with Apply/Skip buttons) and "On"
+  (apply immediately). The "Send phone clipboard to PC now" button was
+  removed from settings and now lives in this section.
+- **Diagnostics and logs on the phone (`BridgeLog`):** a toggle in
+  settings ("Diagnostics and logs"); detailed debug entries only when
+  enabled, Java-exception crashes always. Written to
+  `Downloads/andrew's bridge/YYYY-MM-DD.log` — one file per day, lines
+  appended; when direct writing is unavailable, a fallback via MediaStore
+  and the app's files. Navigation, connection, updates, clipboard,
+  notifications, sharing and the sync loop are instrumented.
+- **Quick actions in "Control"** (top of the section, collapsible via
+  "Hide shortcuts"): your own action — open an app (picked from the full
+  PC app list), a key combo (`ctrl+alt+t`…) or a terminal command. Run,
+  delete, persisted between launches.
+- **"Apps and screen" in "Control":** the top-10 most-launched PC apps
+  **today** (attempt counter stored server-side in `app_usage.json`,
+  reset by date) and the `Remote-Screen` button. The server builds the
+  app list from `.desktop` files — not niri/one-DE only; unavailable and
+  junk entries (incl. `steam://` shortcuts for uninstalled games) are
+  filtered out.
+- **System "Share → Andrew's Bridge":** `SEND` / `SEND_MULTIPLE` — files
+  shared from other apps upload to the PC when connected. No
+  queue/progress — this is the base, not the final transfer UX.
+- **An "Updates" tab in the PC TUI:** current build and a manual check
+  of the latest GitHub release (AppImage asset and release body), by
+  analogy with the mobile Updates section.
+- **Markdown in the updates changelog:** the GitHub release body in the
+  app now renders markup (headings, bullets, `**bold**`, `` `code` ``,
+  `*italic*`) instead of raw plain text.
+- **Motion blur on theme/language change:** the transition got slower
+  (900 ms with blur / 650 ms without) and softer — tunable in
+  "Settings → Interface", on by default. A fast repeat tap no longer
+  resets or reverses the animation: the current transition is cancelled
+  and a fresh one starts right over the current frame.
+- **APKs from the PC: a "Reinstall" button** for an already-installed
+  same version (Delete stays next to it) — the same build can be rolled
+  out without manual dancing.
 
-### Интерфейс и удобство
+### Interface and convenience
 
-- Боковое меню **отключено на экране без подключения к ПК**:
-  нет ни бургера, ни свайпа; включается вместе с подключением
-  (и по-прежнему прячется в полноэкранном геймпаде).
-- Боковое меню при большом числе секций теперь скроллится.
-- Иконки приведены к одному поведению: tint берётся из темы
-  (`LocalContentColor` / `onSurface`), бело-чёрная мешанина
-  (белая иконка буфера среди чёрных) убрана.
-- На главном экране в «Быстрый доступ» добавлены «Буфер обмена»
-  и «Настройки» — до них не нужно охотиться по меню.
-- Разрезание монолита: `HOME`, `APKS`, `TERMINAL`, `CREDITS`,
-  `UPDATES`, `MONITOR`, плюс новые `Clipboard` и `ScreenRemote`,
-  вынесены из `AndrewBridgeApp.kt` в отдельные файлы. Файлы
-  `FILES`/`CONTROL`/`NOTES` пока остались внутри оркестратора
-  на общем state — честный техдолг, записан в `bugreports.aitxt`.
+- The side drawer is **disabled on the not-connected screen**: no
+  burger, no swipe; it enables together with the connection (and still
+  hides in the fullscreen gamepad).
+- The side drawer now scrolls with many sections.
+- Icons unified: tint comes from the theme (`LocalContentColor` /
+  `onSurface`); the black-and-white mix (a white clipboard icon among
+  black ones) is gone.
+- "Clipboard" and "Settings" joined "Quick access" on the home screen —
+  no more hunting through the menu for them.
+- Monolith split: `HOME`, `APKS`, `TERMINAL`, `CREDITS`, `UPDATES`,
+  `MONITOR`, plus the new `Clipboard` and `ScreenRemote`, moved out of
+  `AndrewBridgeApp.kt` into separate files. `FILES`/`CONTROL`/`NOTES`
+  remain inside the orchestrator on shared state — honest tech debt,
+  recorded in `bugreports.aitxt`.
 
-### Экспериментально (сервер, не мобильное приложение)
+### Experimental (server, not the mobile app)
 
-- Серверный захват экрана одним ffmpeg-процессом с кодеком
-  (`/api/screen/stream/start|stop|status`, поток
-  `/api/screen/stream`: H.264/MPEG-TS или MJPEG), бэкенды
-  `x11grab` / `grim` / PipeWire-node / portal+GStreamer
-  (`pipewiresrc`), выбор — `ANDREW_BRIDGE_CAPTURE=...`.
-  В мобильном приложении этот путь **не используется** (там
-  только снапшоты выше), отдельной вкладки в TUI нет,
-  дёргается только через API. На niri автора portal-сессия
-  падала с `Failed to create session`, поэтому рабочий путь
-  на сегодня — `grim`-снапшоты; portal-хелпер
-  (`server/portal_screencast.py`) и GStreamer-зависимости
-  оставлены как эксперимент, а не обещанная фича.
+- Server screen capture in a single ffmpeg process with a codec
+  (`/api/screen/stream/start|stop|status`, the `/api/screen/stream`
+  flow: H.264/MPEG-TS or MJPEG), backends `x11grab` / `grim` /
+  PipeWire node / portal+GStreamer (`pipewiresrc`), selection via
+  `ANDREW_BRIDGE_CAPTURE=...`. The mobile app does **not** use this path
+  (only the snapshots above), there is no TUI tab for it, and it is
+  driven only via the API. On the author's niri the portal session died
+  with `Failed to create session`, so the working path today is
+  `grim` snapshots; the portal helper (`server/portal_screencast.py`)
+  and the GStreamer dependencies stay as an experiment, not a promised
+  feature.
 
-### Известные ограничения
+### Known limitations
 
-- Автосинхронизация буфера телефон → ПК в фоне ограничена
-  Android: надёжно работают ручная кнопка в секции и подхват
-  при возврате в приложение. Уведомления ПК → телефон в фоне
-  требуют включённой фоновой службы и разрешения
-  `POST_NOTIFICATIONS` (это теперь видно в логе).
-- Remote-Screen — покадровый опрос снимков, а не видеопоток:
-  реальный FPS упирается в `grim` + сеть, задержка на wlroots
-  выше, чем у настоящего видеозахвата.
-- «Поделиться», топ приложений и Remote-Screen проверены
-  сборкой и живым сервером; полноценного прогона на устройстве
-  по всем новым экранам не было.
+- Phone → PC clipboard auto-sync in the background is limited by
+  Android: the manual button in the section and pickup on returning to
+  the app are the reliable paths. PC → phone notifications in the
+  background require the background service enabled and the
+  `POST_NOTIFICATIONS` permission (now visible in the log).
+- Remote-Screen is frame polling, not a video stream: real FPS is
+  squeezed by `grim` + network, and latency on wlroots is higher than
+  with real video capture.
+- Share, the app top and Remote-Screen were verified by build and a live
+  server; there was no full on-device run over all new screens.
 
-### Файлы
+### Files
 
-- `AndrewsBridge-x86_64.AppImage` — установщик сервера на ПК.
-- `AndrewsBridge-46-WIP.apk` — приложение на телефон
-  (debug-подписанный APK).
+- `AndrewsBridge-x86_64.AppImage` — PC server installer.
+- `AndrewsBridge-46-WIP.apk` — phone app (debug-signed APK).
 
-Сайт https://andrew1284prod.github.io/andrew-bridge/ подхватит этот релиз сам (версия и ссылки — с GitHub API).
+The site https://andrew1284prod.github.io/andrew-bridge/ picks this release up by itself (version and links via the GitHub API).
 
 ---
 
