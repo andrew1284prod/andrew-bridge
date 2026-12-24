@@ -241,6 +241,16 @@ data class TempReading(
     val celsius: Float
 )
 
+data class GpuReading(
+    val vendor: String = "",
+    val name: String = "",
+    val usagePercent: Float? = null,
+    val tempC: Float? = null,
+    val memUsedMb: Int? = null,
+    val memTotalMb: Int? = null,
+    val memPercent: Float? = null
+)
+
 data class PcMonitor(
     val cpuPercent: Float = 0f,
     val load1: Double = 0.0,
@@ -255,6 +265,7 @@ data class PcMonitor(
     val uptimeSec: Long = 0L,
     val processCount: Int = 0,
     val temps: List<TempReading> = emptyList(),
+    val gpus: List<GpuReading> = emptyList(),
     val netIface: String = "",
     val netRxBps: Long = 0L,
     val netTxBps: Long = 0L

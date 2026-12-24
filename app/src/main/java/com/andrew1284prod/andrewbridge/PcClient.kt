@@ -354,6 +354,24 @@ class PcClient(val baseUrl: String, private val authHash: String = "") {
                 temps.add(TempReading(t.optString("name", "?"), t.optDouble("celsius", 0.0).toFloat()))
             }
         }
+        val gpusArr = obj.optJSONArray("gpus")
+        val gpus = mutableListOf<GpuReading>()
+        if (gpusArr != null) {
+            for (i in 0 until gpusArr.length()) {
+                val g = gpusArr.optJSONObject(i) ?: continue
+                gpus.add(
+                    GpuReading(
+                        vendor = g.optString("vendor", ""),
+                        name = g.optString("name", "GPU"),
+                        usagePercent = if (g.has("usagePercent") && !g.isNull("usagePercent")) g.optDouble("usagePercent").toFloat() else null,
+                        tempC = if (g.has("tempC") && !g.isNull("tempC")) g.optDouble("tempC").toFloat() else null,
+                        memUsedMb = if (g.has("memUsedMb") && !g.isNull("memUsedMb")) g.optInt("memUsedMb") else null,
+                        memTotalMb = if (g.has("memTotalMb") && !g.isNull("memTotalMb")) g.optInt("memTotalMb") else null,
+                        memPercent = if (g.has("memPercent") && !g.isNull("memPercent")) g.optDouble("memPercent").toFloat() else null
+                    )
+                )
+            }
+        }
         return PcMonitor(
             cpuPercent = obj.optDouble("cpuPercent", 0.0).toFloat(),
             load1 = obj.optDouble("load1", 0.0),
@@ -368,6 +386,7 @@ class PcClient(val baseUrl: String, private val authHash: String = "") {
             uptimeSec = obj.optLong("uptimeSec", 0L),
             processCount = obj.optInt("processCount", 0),
             temps = temps,
+            gpus = gpus,
             netIface = obj.optString("netIface", ""),
             netRxBps = obj.optLong("netRxBps", 0L),
             netTxBps = obj.optLong("netTxBps", 0L)
