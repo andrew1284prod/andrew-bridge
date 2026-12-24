@@ -1119,6 +1119,201 @@ def _read_net_counters(iface: str):
     return 0, 0
 
 
+_PCI_NAME_CACHE: dict[str, str] = {}
+
+
+def _read_int_file(path: Path) -> int | None:
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except Exception:
+        return None
+
+
+def _read_hwmon_temp(dev: Path, prefer_labels: tuple[str, ...] = ("edge", "gpu", "package")) -> float | None:
+    hwmon_root = dev / "hwmon"
+    if not hwmon_root.is_dir():
+        return None
+    fallback: float | None = None
+    for input_file in sorted(hwmon_root.glob("hwmon*/temp*_input")):
+        raw = _read_int_file(input_file)
+        if raw is None or raw <= 0:
+            continue
+        temp_c = round(raw / 1000.0, 1)
+        label_file = input_file.with_name(input_file.name.replace("_input", "_label"))
+        label = ""
+        try:
+            if label_file.exists():
+                label = label_file.read_text(encoding="utf-8").strip().lower()
+        except Exception:
+            pass
+        if any(p in label for p in prefer_labels):
+            return temp_c
+        if fallback is None:
+            fallback = temp_c
+    return fallback
+
+
+def _gpu_name_from_sysfs(card: Path, vendor_label: str) -> str:
+    dev = card / "device"
+    uevent_file = dev / "uevent"
+    slot = ""
+    if uevent_file.exists():
+        try:
+            for line in uevent_file.read_text(encoding="utf-8").splitlines():
+                if line.startswith("PCI_SLOT_NAME="):
+                    slot = line.split("=", 1)[1].strip()
+                    break
+        except Exception:
+            pass
+    if slot:
+        if slot in _PCI_NAME_CACHE:
+            return _PCI_NAME_CACHE[slot]
+        lspci = shutil.which("lspci")
+        if lspci:
+            try:
+                out = subprocess.check_output(
+                    [lspci, "-s", slot],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=1,
+                ).strip()
+                if ": " in out:
+                    name = out.split(": ", 1)[1].strip()
+                    # Strip trailing "(rev XX)" for cleaner UI cards
+                    name = re.sub(r"\s*\(rev\s+[0-9a-fA-F]+\)\s*$", "", name)
+                    _PCI_NAME_CACHE[slot] = name
+                    return name
+            except Exception:
+                pass
+    return f"{vendor_label} ({card.name})"
+
+
+def _read_gpu_stats() -> list[dict]:
+    gpus: list[dict] = []
+    seen_nvidia = False
+
+    # 1. NVIDIA (via nvidia-smi: discrete GPUs & laptops)
+    nvidia_smi = shutil.which("nvidia-smi")
+    if nvidia_smi:
+        try:
+            out = subprocess.check_output(
+                [
+                    nvidia_smi,
+                    "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total",
+                    "--format=csv,noheader,nounits",
+                ],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+            for line in out.strip().splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 5:
+                    continue
+                mem_used_mb = float(parts[3])
+                mem_total_mb = float(parts[4])
+                gpus.append({
+                    "vendor": "nvidia",
+                    "name": parts[0],
+                    "usagePercent": round(float(parts[1]), 1),
+                    "tempC": round(float(parts[2]), 1),
+                    "memUsedMb": int(mem_used_mb),
+                    "memTotalMb": int(mem_total_mb),
+                    "memPercent": round(100.0 * mem_used_mb / mem_total_mb, 1) if mem_total_mb else 0.0,
+                })
+                seen_nvidia = True
+        except Exception:
+            pass
+
+    # 2. All DRM cards (AMD dGPU/APU, Intel iGPU/Arc, NVIDIA nouveau fallback, other GPUs)
+    try:
+        for card in sorted(Path("/sys/class/drm").glob("card[0-9]*")):
+            dev = card / "device"
+            if not dev.is_dir():
+                continue
+            vendor_file = dev / "vendor"
+            vendor_id = ""
+            if vendor_file.exists():
+                try:
+                    vendor_id = vendor_file.read_text(encoding="utf-8").strip().lower()
+                except Exception:
+                    pass
+
+            if vendor_id == "0x10de":
+                # Skip if already reported by nvidia-smi
+                if seen_nvidia:
+                    continue
+                temp_c = _read_hwmon_temp(dev)
+                if temp_c is not None:
+                    gpus.append({
+                        "vendor": "nvidia",
+                        "name": _gpu_name_from_sysfs(card, "NVIDIA"),
+                        "usagePercent": None,
+                        "tempC": temp_c,
+                        "memUsedMb": None,
+                        "memTotalMb": None,
+                        "memPercent": None,
+                    })
+
+            elif vendor_id == "0x1002":  # AMD (discrete Radeon & integrated APU)
+                busy_raw = _read_int_file(dev / "gpu_busy_percent")
+                usage = round(float(busy_raw), 1) if busy_raw is not None else None
+
+                vram_used = _read_int_file(dev / "mem_info_vram_used")
+                vram_total = _read_int_file(dev / "mem_info_vram_total")
+                # APU/iGPU fallback: use GTT shared memory if dedicated VRAM is absent/0
+                if not vram_total:
+                    vram_used = _read_int_file(dev / "mem_info_gtt_used")
+                    vram_total = _read_int_file(dev / "mem_info_gtt_total")
+
+                used_mb = vram_used // (1024 * 1024) if vram_used is not None else None
+                total_mb = vram_total // (1024 * 1024) if vram_total else None
+                mem_pct = round(100.0 * used_mb / total_mb, 1) if (used_mb is not None and total_mb) else None
+
+                temp_c = _read_hwmon_temp(dev, prefer_labels=("edge", "junction", "mem", "gpu"))
+                gpus.append({
+                    "vendor": "amd",
+                    "name": _gpu_name_from_sysfs(card, "AMD"),
+                    "usagePercent": usage,
+                    "tempC": temp_c,
+                    "memUsedMb": used_mb,
+                    "memTotalMb": total_mb,
+                    "memPercent": mem_pct,
+                })
+
+            elif vendor_id == "0x8086":  # Intel (integrated UHD/Iris/Xe & discrete Arc)
+                temp_c = _read_hwmon_temp(dev, prefer_labels=("gpu", "pkg", "package"))
+                if temp_c is not None:
+                    gpus.append({
+                        "vendor": "intel",
+                        "name": _gpu_name_from_sysfs(card, "Intel"),
+                        "usagePercent": None,
+                        "tempC": temp_c,
+                        "memUsedMb": None,
+                        "memTotalMb": None,
+                        "memPercent": None,
+                    })
+
+            else:
+                # Generic fallback for other DRM GPUs (e.g. ARM Mali/Adreno, VM)
+                temp_c = _read_hwmon_temp(dev)
+                busy_raw = _read_int_file(dev / "gpu_busy_percent")
+                if temp_c is not None or busy_raw is not None:
+                    gpus.append({
+                        "vendor": vendor_id or "other",
+                        "name": _gpu_name_from_sysfs(card, "GPU"),
+                        "usagePercent": round(float(busy_raw), 1) if busy_raw is not None else None,
+                        "tempC": temp_c,
+                        "memUsedMb": None,
+                        "memTotalMb": None,
+                        "memPercent": None,
+                    })
+    except Exception:
+        pass
+
+    return gpus
+
+
 def collect_monitor() -> dict:
     now = time.time()
     total, idle = _read_cpu_times()
@@ -1230,6 +1425,7 @@ def collect_monitor() -> dict:
         "uptimeSec": uptime_sec,
         "processCount": process_count,
         "temps": temps[:16],
+        "gpus": _read_gpu_stats(),
         "netIface": iface,
         "netRxBps": int(rx_bps),
         "netTxBps": int(tx_bps),
